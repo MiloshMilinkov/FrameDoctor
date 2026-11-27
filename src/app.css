@@ -1,0 +1,143 @@
+/* FrameDoctor: clinical instrument look. Bahnschrift (Windows' DIN face) for headings and
+   figures, Segoe UI Variable for text. The frame-time chart is the one bold element. */
+
+:root {
+  --paper: #f4f6f7;
+  --surface: #ffffff;
+  --ink: #1a2436;
+  --ink-soft: #5b6b7f;
+  --rule: #dde3e8;
+  --rule-strong: #c4ced8;
+  --ok: #1e7f6b;
+  --warn: #b86a12;
+  --info: #3f64a0;
+  --manual: #6a6789;
+  --error: #b8322f;
+  --focus: #3f64a0;
+
+  --display: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  --text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+
+  color-scheme: light;
+  font-family: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  margin: 0;
+}
+
+h1 {
+  font-size: 26px;
+  line-height: 1.15;
+}
+
+h2 {
+  font-size: 18px;
+}
+
+h3 {
+  font-size: 15px;
+}
+
+p {
+  margin: 0;
+  max-width: 72ch;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+button.primary,
+button.secondary {
+  border-radius: 4px;
+  padding: 6px 14px;
+  font-weight: 600;
+}
+
+button.primary {
+  background: var(--ink);
+  color: #fff;
+  border: 1px solid var(--ink);
+}
+
+button.primary:hover {
+  background: #2c3a52;
+}
+
+button.secondary {
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+}
+
+button.secondary:hover {
+  border-color: var(--ink-soft);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+input[type="text"] {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.figure {
+  font-family: var(--display);
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--ink-soft);
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.page-head p {
+  margin-top: 4px;
+  color: var(--ink-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -1,5 +1,5 @@
 //! Prints what FrameDoctor sees on this PC, then the Health Check results.
-//! Usage: cargo run -p framedoctor-winsys --example probe
+//! Usage: cargo run -p framedoctor-winsys --example probe [-- --json]
 
 use framedoctor_core::checks::{DX_PREFS_KEY, run_all};
 use framedoctor_core::model::Hive;
@@ -15,6 +15,10 @@ fn show<T: serde::Serialize>(label: &str, r: Result<T, framedoctor_core::traits:
 
 fn main() {
     let p = WinProbe::new();
+    if std::env::args().any(|a| a == "--json") {
+        println!("{}", serde_json::to_string_pretty(&run_all(&p, &[], &[])).unwrap());
+        return;
+    }
     show("displays (active only, modes trimmed)", p.displays().map(|d| {
         d.into_iter()
             .filter(|d| d.active)

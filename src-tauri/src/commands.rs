@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use framedoctor_core::apps::{CloseMethod, close_method, launcher_of};
 use framedoctor_core::changelog::{Change, Source, UndoOutcome};
-use framedoctor_core::checks::{Action, CheckResult, run_all};
+use framedoctor_core::checks::{Action, CheckResult, gpu, run_all};
 use framedoctor_core::library::{Game, Launcher};
 use framedoctor_core::model::Hive;
 use framedoctor_core::record::{self, SessionRecord, SessionSummary};
@@ -35,7 +35,14 @@ pub async fn run_health_check(app: AppHandle) -> Result<Vec<CheckResult>, String
         let seen = state.settings.lock().unwrap().known_games.clone();
         let user_paths = state.user_paths();
         let probe = WinProbe { user_paths: user_paths.clone(), gpu_out_of_process: true };
-        let results = run_all(&probe, &seen, &user_paths);
+        let mut results = run_all(&probe, &seen, &user_paths);
+        // Check 5's load part: the PCIe link read during the most recent recording.
+        let dir = paths::sessions_dir();
+        if let Some(latest) = record::list(&dir).first()
+            && let Ok(r) = record::load(&dir, &latest.id)
+        {
+            results.extend(gpu::pcie_under_load(&r.meta.pcie));
+        }
         *state.health.lock().unwrap() = results.clone();
         results
     })

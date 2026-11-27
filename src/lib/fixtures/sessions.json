@@ -1,0 +1,11 @@
+[
+  {
+    "id": "2026-11-27-172316-fake-game",
+    "game": "Fake Game",
+    "started_unix": 1795800196,
+    "duration_s": 31.570593,
+    "avg_fps": 58.155384,
+    "low1_fps": 22.487406,
+    "spikes": 6
+  }
+]

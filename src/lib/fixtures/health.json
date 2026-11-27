@@ -1,0 +1,158 @@
+[
+  {
+    "id": "refresh_rate:\\\\.\\DISPLAY1",
+    "title": "Refresh rate — Generic PnP Monitor",
+    "status": "Ok",
+    "summary": "Running at its highest refresh rate (200 Hz at 2560×1440).",
+    "why": "A game can't show more frames than the monitor refreshes. A high-refresh monitor left at 60 Hz throws away frames your GPU already rendered and adds input delay.",
+    "evidence": [],
+    "actions": []
+  },
+  {
+    "id": "refresh_rate:\\\\.\\DISPLAY2",
+    "title": "Refresh rate — Generic PnP Monitor",
+    "status": "Warn",
+    "summary": "Running at 60 Hz, but this display supports 144 Hz at 1920×1080.",
+    "why": "A game can't show more frames than the monitor refreshes. A high-refresh monitor left at 60 Hz throws away frames your GPU already rendered and adds input delay.",
+    "evidence": [
+      "Current: 1920×1080 at 60 Hz",
+      "Highest at this resolution: 144 Hz"
+    ],
+    "actions": [
+      {
+        "kind": "Fix",
+        "label": "Switch to 144 Hz",
+        "after": {
+          "kind": "DisplayMode",
+          "device": "\\\\.\\DISPLAY2",
+          "mode": {
+            "width": 1920,
+            "height": 1080,
+            "bits_per_pel": 32,
+            "frequency": 144,
+            "interlaced": false
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "ram_speed",
+    "title": "RAM speed",
+    "status": "Warn",
+    "summary": "RAM runs at 2133 MT/s but is rated for 3600 MT/s. XMP/EXPO is probably off.",
+    "why": "RAM kits are sold at their XMP or EXPO speed, but most motherboards run them at a slower base speed until that profile is turned on in the BIOS. In CPU-limited games the difference is often 5–15 % in average and 1 % low frame rates.",
+    "evidence": [
+      "Running at 2133 MT/s",
+      "Rated 3600 MT/s (from the part number)"
+    ],
+    "actions": [
+      {
+        "kind": "Steps",
+        "text": "Restart into the BIOS/UEFI setup (usually Del or F2 at boot), find XMP (Intel boards) or EXPO/DOCP (AMD boards), select Profile 1, save and exit."
+      }
+    ]
+  },
+  {
+    "id": "power_plan",
+    "title": "Power plan",
+    "status": "Ok",
+    "summary": "Windows is on Ultimate Performance.",
+    "why": "Power saver caps how fast the CPU and GPU can run, which costs frame rate in most games. Balanced boosts when needed; Session Mode can raise it further while you play.",
+    "evidence": [
+      "Active plan: Ultimate Performance (fc2d9fec-7fd5-4dfb-89c1-4988851a814c)"
+    ],
+    "actions": []
+  },
+  {
+    "id": "game_mode",
+    "title": "Game Mode",
+    "status": "Ok",
+    "summary": "Game Mode is on.",
+    "why": "Game Mode tells Windows to favour the game you're playing and holds back Windows Update installs and restart prompts while you play.",
+    "evidence": [],
+    "actions": []
+  },
+  {
+    "id": "hags",
+    "title": "Hardware-accelerated GPU scheduling",
+    "status": "Info",
+    "summary": "Hardware-accelerated GPU scheduling uses the driver default.",
+    "why": "Needed for DLSS Frame Generation and FSR frame generation. Otherwise its effect on frame rate is small and varies by game and driver, so FrameDoctor doesn't change it.",
+    "evidence": [],
+    "actions": [
+      {
+        "kind": "Steps",
+        "text": "If you use frame generation: Settings → System → Display → Graphics → Change default graphics settings → turn on Hardware-accelerated GPU scheduling, then restart Windows."
+      }
+    ]
+  },
+  {
+    "id": "vrr",
+    "title": "Variable refresh rate (G-Sync / FreeSync)",
+    "status": "Manual",
+    "summary": "Check that G-Sync or FreeSync is on if your monitor supports it.",
+    "why": "Variable refresh lets the monitor wait for each frame, so frame rate dips show up as smaller judders instead of tearing or vsync stutter.",
+    "evidence": [],
+    "actions": [
+      {
+        "kind": "Steps",
+        "text": "NVIDIA: NVIDIA Control Panel → Display → Set up G-SYNC → Enable G-SYNC/G-SYNC Compatible.\nAMD: AMD Software (Adrenalin) → Gaming → Display → AMD FreeSync → On.\nIntel: Intel Graphics Software → Display → Adaptive Sync → On.\nAlso turn on Adaptive-Sync / FreeSync in the monitor's own menu."
+      }
+    ]
+  },
+  {
+    "id": "dnd_gaming",
+    "title": "Do Not Disturb while gaming",
+    "status": "Manual",
+    "summary": "Let Windows silence notifications automatically while you play.",
+    "why": "Notification pop-ups can pull a full-screen game out of its exclusive or independent-flip mode for a moment, which shows up as a stutter.",
+    "evidence": [],
+    "actions": [
+      {
+        "kind": "Steps",
+        "text": "Settings → System → Notifications → Turn on do not disturb automatically → tick \"When playing a game\"."
+      }
+    ]
+  },
+  {
+    "id": "rebar",
+    "title": "Resizable BAR",
+    "status": "Ok",
+    "summary": "Resizable BAR is on for NVIDIA GeForce RTX 5070.",
+    "why": "Resizable BAR lets the CPU reach all of the GPU's memory at once. Some games gain a few percent, some gain nothing, and a few run worse, so it's worth knowing but not a must.",
+    "evidence": [],
+    "actions": []
+  },
+  {
+    "id": "driver_age:NVIDIA GeForce RTX 5070",
+    "title": "Graphics driver — NVIDIA GeForce RTX 5070",
+    "status": "Ok",
+    "summary": "The driver is about 1 month old.",
+    "why": "New games often ship with driver fixes and optimisations, so a driver more than a year old can cost performance or stability in recent games. A newer driver is not always better for older games.",
+    "evidence": [
+      "Version 32.0.16.2101, dated 2026-10-19"
+    ],
+    "actions": []
+  },
+  {
+    "id": "pcie:NVIDIA GeForce RTX 5070",
+    "title": "PCIe link — NVIDIA GeForce RTX 5070",
+    "status": "Ok",
+    "summary": "The GPU uses all x16 lanes. Link speed is checked during a recording.",
+    "why": "A graphics card in the wrong slot, or sharing lanes with an M.2 drive, gets fewer PCIe lanes. Most games lose little at x8, but some (and cards with x8-only designs) lose more.",
+    "evidence": [
+      "Link width x16 of x16 (PCIe gen 4 of 5 while idle)"
+    ],
+    "actions": []
+  },
+  {
+    "id": "hdd:E:\\SteamLibrary\\steamapps\\common",
+    "title": "Game storage — E:\\SteamLibrary\\steamapps\\common",
+    "status": "Ok",
+    "summary": "7 game(s) on a solid-state drive (E:).",
+    "why": "Hard drives read game files many times slower than SSDs. Games on them load slowly and can stutter when they stream textures and levels while you play.",
+    "evidence": [],
+    "actions": []
+  }
+]

@@ -1,0 +1,72 @@
+[
+  {
+    "id": 3,
+    "time": 1795800500,
+    "source": {
+      "kind": "Health",
+      "check": "game_mode"
+    },
+    "title": "Turn Game Mode on",
+    "before": {
+      "kind": "RegDword",
+      "hive": "CurrentUser",
+      "key": "Software\\Microsoft\\GameBar",
+      "value": "AutoGameModeEnabled",
+      "data": 0
+    },
+    "after": {
+      "kind": "RegDword",
+      "hive": "CurrentUser",
+      "key": "Software\\Microsoft\\GameBar",
+      "value": "AutoGameModeEnabled",
+      "data": 1
+    },
+    "status": {
+      "kind": "Applied"
+    }
+  },
+  {
+    "id": 2,
+    "time": 1795800196,
+    "source": {
+      "kind": "Session",
+      "game": "Fake Game"
+    },
+    "title": "Close charmap.exe during the game",
+    "before": {
+      "kind": "AppRunning",
+      "exe": "C:\\Windows\\System32\\charmap.exe",
+      "args": [],
+      "running": true
+    },
+    "after": {
+      "kind": "AppRunning",
+      "exe": "C:\\Windows\\System32\\charmap.exe",
+      "args": [],
+      "running": false
+    },
+    "status": {
+      "kind": "Restored"
+    }
+  },
+  {
+    "id": 1,
+    "time": 1795800195,
+    "source": {
+      "kind": "Session",
+      "game": "Fake Game"
+    },
+    "title": "Raise the power plan for the game",
+    "before": {
+      "kind": "PowerScheme",
+      "guid": "381b4222-f694-41f0-9685-ff5bb260df2e"
+    },
+    "after": {
+      "kind": "PowerScheme",
+      "guid": "fc2d9fec-7fd5-4dfb-89c1-4988851a814c"
+    },
+    "status": {
+      "kind": "Restored"
+    }
+  }
+]
