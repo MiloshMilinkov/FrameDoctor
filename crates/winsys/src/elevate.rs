@@ -13,7 +13,7 @@ use windows::Win32::NetworkManagement::NetManagement::{
 use windows::Win32::Security::Authentication::Identity::{GetUserNameExW, NameSamCompatible};
 use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows::Win32::Security::{
-    CreateWellKnownSid, GetTokenInformation, LookupAccountSidW, PSID, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    CheckTokenMembership, CreateWellKnownSid, GetTokenInformation, LookupAccountSidW, PSID, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser,
     WinBuiltinPerfLoggingUsersSid,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject};
@@ -110,6 +110,22 @@ pub fn perflog_group_name() -> Option<String> {
     }
 }
 
+/// Whether Performance Log Users membership is active in this sign-in (so PresentMon can
+/// record without an admin prompt). False until the user signs out after being added.
+pub fn perflog_active() -> bool {
+    // SAFETY: SID buffer sized by the API; CheckTokenMembership on the current thread's token.
+    unsafe {
+        let mut size = 0u32;
+        let _ = CreateWellKnownSid(WinBuiltinPerfLoggingUsersSid, None, None, &mut size);
+        let mut sid = vec![0u8; size as usize];
+        if CreateWellKnownSid(WinBuiltinPerfLoggingUsersSid, None, Some(PSID(sid.as_mut_ptr() as *mut _)), &mut size).is_err() {
+            return false;
+        }
+        let mut member = windows::core::BOOL(0);
+        CheckTokenMembership(None, PSID(sid.as_mut_ptr() as *mut _), &mut member).is_ok() && member.as_bool()
+    }
+}
+
 /// Whether the current user is in Performance Log Users (the account setting, which
 /// takes effect at the next sign-in).
 pub fn is_perflog_member() -> bool {
@@ -189,6 +205,7 @@ mod tests {
         assert!(perflog_group_name().is_some_and(|n| !n.is_empty()));
         assert!(current_user_sid().is_some_and(|s| s.starts_with("S-1-5-")));
         let _ = is_perflog_member();
+        let _ = perflog_active();
     }
 
     #[test]

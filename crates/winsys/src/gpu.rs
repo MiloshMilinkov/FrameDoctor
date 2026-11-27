@@ -1,5 +1,8 @@
 //! GPU adapters (DXGI + D3D12 feature queries) and PCIe links (SetupAPI device properties).
-//! D3D12 devices are created briefly in FrameDoctor's own process, never in a game.
+//!
+//! dxgi.dll and d3d12.dll are loaded at run time, never imported: overlay tools such as
+//! RivaTuner inject themselves into any process that loads them (about 50 MB in the tray
+//! process). The app runs `adapters()` in a short-lived child process (`--probe-gpus`).
 
 use std::mem::size_of;
 
@@ -11,25 +14,55 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Devices::Properties::{DEVPKEY_Device_DeviceDesc, DEVPROPTYPE};
 use windows::Win32::Foundation::DEVPROPKEY;
-use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_FEATURE_ARCHITECTURE1, D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_ARCHITECTURE1,
-    D3D12_FEATURE_DATA_D3D12_OPTIONS16, D3D12CreateDevice, ID3D12Device,
+    D3D12_FEATURE_DATA_D3D12_OPTIONS16, ID3D12Device,
 };
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory1};
-use windows::core::GUID;
+use windows::Win32::Graphics::Dxgi::{DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory1};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::core::{GUID, HRESULT, Interface, PCSTR, s, w};
+
+type CreateFactoryFn = unsafe extern "system" fn(*const GUID, *mut *mut std::ffi::c_void) -> HRESULT;
+type CreateDeviceFn = unsafe extern "system" fn(*mut std::ffi::c_void, D3D_FEATURE_LEVEL, *const GUID, *mut *mut std::ffi::c_void) -> HRESULT;
+
+/// Address of `name` in `dll`, loading the DLL on first use.
+fn proc_address(dll: windows::core::PCWSTR, name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
+    // SAFETY: loading a system DLL by name and looking up an exported function.
+    unsafe {
+        let module = LoadLibraryW(dll).ok()?;
+        GetProcAddress(module, name)
+    }
+}
+
+fn create_factory() -> Result<IDXGIFactory1, ProbeError> {
+    let f = proc_address(w!("dxgi.dll"), s!("CreateDXGIFactory1")).ok_or_else(|| ProbeError("dxgi.dll is not available".into()))?;
+    // SAFETY: CreateDXGIFactory1 has exactly this signature; the out-pointer becomes an owned interface.
+    unsafe {
+        let f: CreateFactoryFn = std::mem::transmute(f);
+        let mut raw = std::ptr::null_mut();
+        f(&IDXGIFactory1::IID, &mut raw).ok().map_err(|e| ProbeError(format!("DXGI: {e}")))?;
+        Ok(IDXGIFactory1::from_raw(raw))
+    }
+}
+
+fn create_device(adapter: &IDXGIAdapter1) -> Option<ID3D12Device> {
+    let f = proc_address(w!("d3d12.dll"), s!("D3D12CreateDevice"))?;
+    // SAFETY: D3D12CreateDevice has exactly this signature; the out-pointer becomes an owned interface.
+    unsafe {
+        let f: CreateDeviceFn = std::mem::transmute(f);
+        let mut raw = std::ptr::null_mut();
+        f(adapter.as_raw(), D3D_FEATURE_LEVEL_11_0, &ID3D12Device::IID, &mut raw).ok().ok()?;
+        (!raw.is_null()).then(|| ID3D12Device::from_raw(raw))
+    }
+}
 
 use crate::wide::from_wide;
 use crate::wmi;
 
 /// D3D12 facts for one adapter: (UMA, GPU upload heap = Resizable BAR on).
 fn d3d12_facts(adapter: &IDXGIAdapter1) -> (Option<bool>, Option<bool>) {
-    let mut device: Option<ID3D12Device> = None;
-    // SAFETY: valid adapter; the device is released when dropped.
-    if unsafe { D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &mut device) }.is_err() {
-        return (None, None);
-    }
-    let Some(device) = device else { return (None, None) };
+    let Some(device) = create_device(adapter) else { return (None, None) };
     let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
     // SAFETY: struct and size match the feature.
     let uma = unsafe {
@@ -47,10 +80,36 @@ fn d3d12_facts(adapter: &IDXGIAdapter1) -> (Option<bool>, Option<bool>) {
     (uma, upload)
 }
 
+/// Runs `adapters()` in a child process (`<exe> --probe-gpus`) so graphics DLLs, and anything
+/// that hooks them, never load into the long-running tray process.
+pub fn adapters_out_of_process() -> Result<Vec<GpuAdapter>, ProbeError> {
+    use std::os::windows::process::CommandExt;
+    let exe = std::env::current_exe().map_err(|e| ProbeError(e.to_string()))?;
+    let out = std::process::Command::new(exe)
+        .arg("--probe-gpus")
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+        .map_err(|e| ProbeError(format!("couldn't start the GPU probe: {e}")))?;
+    serde_json::from_slice(&out.stdout).map_err(|_| ProbeError(format!("the GPU probe failed: {}", String::from_utf8_lossy(&out.stderr).trim())))
+}
+
+/// Body of `<exe> --probe-gpus`: prints the adapters as JSON. Returns the exit code.
+pub fn probe_gpus_main() -> i32 {
+    match adapters() {
+        Ok(a) => {
+            println!("{}", serde_json::to_string(&a).unwrap_or_else(|_| "[]".into()));
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
 /// Hardware adapters (software adapters skipped), with driver details from WMI where the names match.
 pub fn adapters() -> Result<Vec<GpuAdapter>, ProbeError> {
-    // SAFETY: factory creation and enumeration are plain COM calls; objects drop themselves.
-    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(|e| ProbeError(format!("DXGI: {e}")))?;
+    let factory = create_factory()?;
     let drivers = wmi::video_drivers().unwrap_or_default();
     let mut out = Vec::new();
     for i in 0.. {

@@ -40,6 +40,11 @@ pub struct ProcEntry {
 /// Owned process handle, closed on drop.
 pub struct OwnedHandle(pub HANDLE);
 
+// SAFETY: kernel object handles are process-wide and usable from any thread.
+unsafe impl Send for OwnedHandle {}
+// SAFETY: as above; the handle is only read.
+unsafe impl Sync for OwnedHandle {}
+
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
         // SAFETY: the handle came from OpenProcess/CreateToolhelp32Snapshot and is closed once.

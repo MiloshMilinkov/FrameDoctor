@@ -42,7 +42,8 @@ pub struct Change {
     pub status: ChangeStatus,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
 pub enum UndoOutcome {
     Undone,
     /// The setting was changed by someone else since; nothing was written.

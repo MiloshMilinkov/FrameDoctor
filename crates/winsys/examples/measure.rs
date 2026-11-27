@@ -1,5 +1,5 @@
 //! Measures the CPU and private memory of a process and all its descendants.
-//! Usage: measure (--name FrameDoctor.exe | --pid 1234) [--seconds 300]
+//! Usage: measure (--name FrameDoctor.exe | --pid 1234) [--seconds 300] [--list]
 //! Prints one JSON line: { seconds, cpu_pct_one_core, private_mb_total, process_count }.
 
 use std::collections::HashMap;
@@ -54,6 +54,14 @@ fn main() {
     let cpu_100ns: u64 = last.iter().map(|(pid, v)| v - first[pid]).sum();
     let cpu_pct = cpu_100ns as f64 / (elapsed * 1e7) * 100.0;
     let alive = tree(root);
+    if args.iter().any(|a| a == "--list") {
+        let names = process::snapshot();
+        for pid in &alive {
+            let name = names.iter().find(|p| p.pid == *pid).map(|p| p.name.as_str()).unwrap_or("?");
+            let mb = process::private_bytes(*pid).unwrap_or(0) as f64 / 1_048_576.0;
+            eprintln!("  {pid:>6} {name:<28} {mb:>7.1} MB private");
+        }
+    }
     let private: u64 = alive.iter().filter_map(|&p| process::private_bytes(p)).sum();
     println!(
         "{{\"seconds\":{:.1},\"cpu_pct_one_core\":{:.4},\"private_mb_total\":{:.1},\"process_count\":{}}}",

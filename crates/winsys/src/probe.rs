@@ -13,6 +13,8 @@ use crate::{display, gpu, libraries, power, registry, storage, wmi};
 #[derive(Default)]
 pub struct WinProbe {
     pub user_paths: Vec<PathBuf>,
+    /// Query GPUs in a child process (the tray app sets this; see `gpu::adapters_out_of_process`).
+    pub gpu_out_of_process: bool,
 }
 
 impl WinProbe {
@@ -21,7 +23,7 @@ impl WinProbe {
     }
 
     pub fn with_user_paths(user_paths: Vec<PathBuf>) -> Self {
-        WinProbe { user_paths }
+        WinProbe { user_paths, gpu_out_of_process: false }
     }
 }
 
@@ -47,7 +49,7 @@ impl SystemProbe for WinProbe {
     }
 
     fn gpus(&self) -> Result<Vec<GpuAdapter>, ProbeError> {
-        gpu::adapters()
+        if self.gpu_out_of_process { gpu::adapters_out_of_process() } else { gpu::adapters() }
     }
 
     fn pcie_links(&self) -> Result<Vec<PcieLink>, ProbeError> {
