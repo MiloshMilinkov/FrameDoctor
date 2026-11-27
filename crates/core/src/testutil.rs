@@ -59,3 +59,54 @@ impl SystemActions for FakeActions {
         Ok(())
     }
 }
+
+use crate::model::{DisplayInfo, Hive, PowerScheme, Ymd};
+use crate::traits::{ProbeError, SystemProbe};
+
+/// Canned probe data. Method names listed in `fail` return a `ProbeError`.
+#[derive(Default)]
+pub struct FakeProbe {
+    pub displays: Vec<DisplayInfo>,
+    pub active_scheme: String,
+    pub schemes: Vec<PowerScheme>,
+    pub dwords: Vec<(Hive, String, String, u32)>,
+    pub strings: Vec<(Hive, String, String, String)>,
+    pub today: Option<Ymd>,
+    pub fail: Vec<&'static str>,
+}
+
+impl FakeProbe {
+    fn gate(&self, name: &str) -> Result<(), ProbeError> {
+        if self.fail.contains(&name) {
+            Err(ProbeError(format!("fake {name} failure")))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl SystemProbe for FakeProbe {
+    fn displays(&self) -> Result<Vec<DisplayInfo>, ProbeError> {
+        self.gate("displays")?;
+        Ok(self.displays.clone())
+    }
+
+    fn power_schemes(&self) -> Result<(String, Vec<PowerScheme>), ProbeError> {
+        self.gate("power_schemes")?;
+        Ok((self.active_scheme.clone(), self.schemes.clone()))
+    }
+
+    fn reg_dword(&self, hive: Hive, key: &str, value: &str) -> Result<Option<u32>, ProbeError> {
+        self.gate("reg_dword")?;
+        Ok(self.dwords.iter().find(|d| d.0 == hive && d.1 == key && d.2 == value).map(|d| d.3))
+    }
+
+    fn reg_string(&self, hive: Hive, key: &str, value: &str) -> Result<Option<String>, ProbeError> {
+        self.gate("reg_string")?;
+        Ok(self.strings.iter().find(|d| d.0 == hive && d.1 == key && d.2 == value).map(|d| d.3.clone()))
+    }
+
+    fn today(&self) -> Ymd {
+        self.today.unwrap_or(Ymd { y: 2026, m: 11, d: 27 })
+    }
+}

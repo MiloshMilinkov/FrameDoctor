@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use crate::model::{DisplayInfo, Hive, PowerScheme, Ymd};
 use crate::setting::Setting;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,4 +46,15 @@ pub trait SystemActions {
 }
 
 /// Read-only system queries. Methods are added by the checks that need them.
-pub trait SystemProbe {}
+pub trait SystemProbe {
+    /// Every display device with its current mode and supported modes.
+    fn displays(&self) -> Result<Vec<DisplayInfo>, ProbeError>;
+    /// The active power scheme GUID and all schemes.
+    fn power_schemes(&self) -> Result<(String, Vec<PowerScheme>), ProbeError>;
+    /// A REG_DWORD value; `None` when the value does not exist.
+    fn reg_dword(&self, hive: Hive, key: &str, value: &str) -> Result<Option<u32>, ProbeError>;
+    /// A REG_SZ value; `None` when the value does not exist.
+    fn reg_string(&self, hive: Hive, key: &str, value: &str) -> Result<Option<String>, ProbeError>;
+    /// Today's local date.
+    fn today(&self) -> Ymd;
+}

@@ -7,6 +7,7 @@
 //! FrameDoctor core: every rule, model and parser, with no Windows dependencies.
 
 pub mod changelog;
+pub mod checks;
 pub mod model;
 pub mod path;
 pub mod setting;
