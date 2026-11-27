@@ -1,0 +1,27 @@
+# Dependencies and build output
+node_modules/
+dist/
+build/
+target/
+src-tauri/gen/schemas/
+
+# Sidecar binaries are fetched by scripts/fetch-presentmon, not committed
+src-tauri/binaries/*.exe
+
+# Secrets
+.env*
+!.env.example
+.dev.vars
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+
+# Local-only
+CLAUDE.local.md
+.wrangler/
+__pycache__/
+.venv/
+*.log
