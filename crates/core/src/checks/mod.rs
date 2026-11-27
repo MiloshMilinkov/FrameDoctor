@@ -5,6 +5,7 @@ pub mod gpu;
 pub mod power;
 pub mod ram;
 pub mod registry;
+pub mod storage;
 
 use std::path::PathBuf;
 
@@ -135,6 +136,7 @@ pub fn run_all(p: &dyn SystemProbe, known: &[KnownGame], _user_paths: &[PathBuf]
         Err(e) => out.push(CheckResult::error("gpu", "Graphics card", &e)),
     }
     out.extend(many("pcie", "PCIe link", p.pcie_links().map(|l| gpu::pcie(&l))));
+    out.extend(many("hdd", "Game storage", p.libraries().map(|libs| storage::check(&libs, &|c| p.drive_media(c)))));
     out
 }
 
@@ -184,6 +186,24 @@ mod tests {
         assert!(results.iter().any(|r| r.id.starts_with("pcie:")));
         let pref = results.iter().find(|r| r.id.starts_with("gpu_pref:")).expect("gpu_pref result");
         assert_eq!(pref.status, Status::Warn);
+    }
+
+    #[test]
+    fn run_all_includes_hdd_check() {
+        use crate::library::{Game, Launcher, Library};
+        use crate::model::MediaType;
+        let p = FakeProbe {
+            libraries: vec![Library {
+                launcher: Launcher::Steam,
+                root: r"E:\SteamLibrary\steamapps\common".into(),
+                games: vec![Game { name: "Wildlands".into(), install_dir: r"E:\SteamLibrary\steamapps\common\Wildlands".into(), exe: None, launcher: Launcher::Steam }],
+            }],
+            media: vec![('E', MediaType::Hdd)],
+            ..Default::default()
+        };
+        let results = run_all(&p, &[], &[]);
+        let hdd = results.iter().find(|r| r.id.starts_with("hdd:")).expect("hdd result");
+        assert_eq!(hdd.status, Status::Warn);
     }
 
     #[test]

@@ -1,0 +1,24 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+		"label"		""
+		"contentid"		"5172351871240553000"
+		"apps"
+		{
+			"228980"		"512063426"
+		}
+	}
+	"1"
+	{
+		"path"		"E:\\SteamLibrary"
+		"label"		""
+		// a comment line
+		"apps"
+		{
+			"2231380"		"91234567890"
+			"460930"		"60123456789"
+		}
+	}
+}

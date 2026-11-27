@@ -1,0 +1,9 @@
+{
+	"FormatVersion": 0,
+	"bIsIncompleteInstall": false,
+	"DisplayName": "Alan Wake 2",
+	"InstallLocation": "D:\\Epic Games\\AlanWake2",
+	"LaunchExecutable": "Binaries/AlanWake2.exe",
+	"AppName": "Dill",
+	"AppCategories": ["public", "games", "applications"]
+}

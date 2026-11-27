@@ -1,0 +1,12 @@
+"AppState"
+{
+	"appid"		"2231380"
+	"universe"		"1"
+	"name"		"Ghost Recon Breakpoint"
+	"StateFlags"		"4"
+	"installdir"		"Ghost Recon Breakpoint"
+	"UserConfig"
+	{
+		"language"		"english"
+	}
+}

@@ -8,6 +8,7 @@
 
 pub mod changelog;
 pub mod checks;
+pub mod library;
 pub mod model;
 pub mod path;
 pub mod setting;

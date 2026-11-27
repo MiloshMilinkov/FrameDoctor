@@ -3,7 +3,8 @@
 
 use std::fmt;
 
-use crate::model::{DisplayInfo, GpuAdapter, Hive, MemoryModule, PcieLink, PowerScheme, Ymd};
+use crate::library::Library;
+use crate::model::{DisplayInfo, GpuAdapter, Hive, MediaType, MemoryModule, PcieLink, PowerScheme, Ymd};
 use crate::setting::Setting;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +64,10 @@ pub trait SystemProbe {
     fn pcie_links(&self) -> Result<Vec<PcieLink>, ProbeError>;
     /// Every REG_SZ value under a key, as (name, data).
     fn reg_string_values(&self, hive: Hive, key: &str) -> Result<Vec<(String, String)>, ProbeError>;
+    /// Game libraries from every launcher plus the user's folders.
+    fn libraries(&self) -> Result<Vec<Library>, ProbeError>;
+    /// Media type of the physical disk behind a drive letter.
+    fn drive_media(&self, letter: char) -> Result<MediaType, ProbeError>;
     /// Today's local date.
     fn today(&self) -> Ymd;
 }

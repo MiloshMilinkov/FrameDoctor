@@ -60,7 +60,8 @@ impl SystemActions for FakeActions {
     }
 }
 
-use crate::model::{DisplayInfo, GpuAdapter, Hive, MemoryModule, PcieLink, PowerScheme, Ymd};
+use crate::library::Library;
+use crate::model::{DisplayInfo, GpuAdapter, Hive, MediaType, MemoryModule, PcieLink, PowerScheme, Ymd};
 use crate::traits::{ProbeError, SystemProbe};
 
 /// Canned probe data. Method names listed in `fail` return a `ProbeError`.
@@ -74,6 +75,8 @@ pub struct FakeProbe {
     pub memory: Vec<MemoryModule>,
     pub gpus: Vec<GpuAdapter>,
     pub pcie: Vec<PcieLink>,
+    pub libraries: Vec<Library>,
+    pub media: Vec<(char, MediaType)>,
     pub today: Option<Ymd>,
     pub fail: Vec<&'static str>,
 }
@@ -127,6 +130,16 @@ impl SystemProbe for FakeProbe {
     fn reg_string_values(&self, hive: Hive, key: &str) -> Result<Vec<(String, String)>, ProbeError> {
         self.gate("reg_string_values")?;
         Ok(self.strings.iter().filter(|d| d.0 == hive && d.1 == key).map(|d| (d.2.clone(), d.3.clone())).collect())
+    }
+
+    fn libraries(&self) -> Result<Vec<Library>, ProbeError> {
+        self.gate("libraries")?;
+        Ok(self.libraries.clone())
+    }
+
+    fn drive_media(&self, letter: char) -> Result<MediaType, ProbeError> {
+        self.gate("drive_media")?;
+        Ok(self.media.iter().find(|m| m.0 == letter).map(|m| m.1).unwrap_or(MediaType::Unspecified))
     }
 
     fn today(&self) -> Ymd {
