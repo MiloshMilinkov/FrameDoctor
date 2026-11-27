@@ -1,5 +1,6 @@
 //! Game libraries from Steam, Epic, GOG, the Xbox app and the user's own folders.
 
+pub mod detect;
 pub mod epic;
 pub mod steam;
 pub mod vdf;

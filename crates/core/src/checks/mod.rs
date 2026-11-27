@@ -7,11 +7,13 @@ pub mod ram;
 pub mod registry;
 pub mod storage;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::library::detect;
 use crate::model::{Hive, KnownGame};
+use crate::path::norm;
 use crate::setting::Setting;
 use crate::traits::{ProbeError, SystemProbe};
 
@@ -103,7 +105,8 @@ fn one(id: &str, title: &str, r: Result<CheckResult, ProbeError>) -> CheckResult
 }
 
 /// Runs every check. A failed query becomes one `Error` result; the rest still run.
-pub fn run_all(p: &dyn SystemProbe, known: &[KnownGame], _user_paths: &[PathBuf]) -> Vec<CheckResult> {
+/// `seen` are games Session Mode has seen running; `user_paths` are the user's game folders/exes.
+pub fn run_all(p: &dyn SystemProbe, seen: &[KnownGame], user_paths: &[PathBuf]) -> Vec<CheckResult> {
     let mut out = Vec::new();
     out.extend(many("refresh_rate", "Refresh rate", p.displays().map(|d| display::check(&d))));
     out.extend(many("ram_speed", "RAM speed", p.memory_modules().map(|m| ram::check(&m))));
@@ -120,23 +123,30 @@ pub fn run_all(p: &dyn SystemProbe, known: &[KnownGame], _user_paths: &[PathBuf]
     out.push(one("hags", "Hardware-accelerated GPU scheduling", p.reg_dword(Hive::LocalMachine, HAGS_KEY, "HwSchMode").map(registry::hags)));
     out.push(one("vrr", "Variable refresh rate (G-Sync / FreeSync)", p.reg_string(Hive::CurrentUser, DX_PREFS_KEY, DX_GLOBAL_VALUE).map(registry::vrr)));
     out.push(registry::dnd());
+
+    let libs = p.libraries();
     match p.gpus() {
         Ok(gpus) => {
-            let games: Vec<(KnownGame, Option<String>)> = known
-                .iter()
-                .map(|g| {
-                    let v = p.reg_string(Hive::CurrentUser, DX_PREFS_KEY, &g.exe.to_string_lossy()).ok().flatten();
-                    (g.clone(), v)
-                })
-                .collect();
-            out.extend(gpu::gpu_pref_checks(&gpus, &games));
+            if gpu::is_hybrid(&gpus) {
+                let prefs = p.reg_string_values(Hive::CurrentUser, DX_PREFS_KEY).unwrap_or_default();
+                let known = detect::known_games(libs.as_deref().unwrap_or(&[]), seen, user_paths, &prefs);
+                let games: Vec<(KnownGame, Option<String>)> = known
+                    .into_iter()
+                    .map(|g| {
+                        let exe = norm(&g.exe);
+                        let v = prefs.iter().find(|(name, _)| norm(Path::new(name)) == exe).map(|(_, v)| v.clone());
+                        (g, v)
+                    })
+                    .collect();
+                out.extend(gpu::gpu_pref_checks(&gpus, &games));
+            }
             out.push(gpu::rebar(&gpus));
             out.extend(gpu::driver_age(&gpus, p.today()));
         }
         Err(e) => out.push(CheckResult::error("gpu", "Graphics card", &e)),
     }
     out.extend(many("pcie", "PCIe link", p.pcie_links().map(|l| gpu::pcie(&l))));
-    out.extend(many("hdd", "Game storage", p.libraries().map(|libs| storage::check(&libs, &|c| p.drive_media(c)))));
+    out.extend(many("hdd", "Game storage", libs.map(|libs| storage::check(&libs, &|c| p.drive_media(c)))));
     out
 }
 
@@ -186,6 +196,35 @@ mod tests {
         assert!(results.iter().any(|r| r.id.starts_with("pcie:")));
         let pref = results.iter().find(|r| r.id.starts_with("gpu_pref:")).expect("gpu_pref result");
         assert_eq!(pref.status, Status::Warn);
+    }
+
+    #[test]
+    fn run_all_finds_games_from_gpu_prefs_and_user_paths() {
+        use crate::library::{Launcher, Library};
+        use crate::model::GpuAdapter;
+        let gpu = |vendor, uma| GpuAdapter {
+            name: format!("gpu{vendor}"),
+            vendor_id: vendor,
+            luid: 1,
+            dedicated_vram: 0,
+            uma: Some(uma),
+            upload_heap: None,
+            driver_version: None,
+            driver_date: None,
+        };
+        let steam_exe = r"E:\SteamLibrary\steamapps\common\Wildlands\GRW.exe";
+        let p = FakeProbe {
+            gpus: vec![gpu(0x8086, true), gpu(0x10de, false)],
+            libraries: vec![Library { launcher: Launcher::Steam, root: r"E:\SteamLibrary\steamapps\common".into(), games: vec![] }],
+            strings: vec![(Hive::CurrentUser, DX_PREFS_KEY.into(), steam_exe.into(), "AppStatus=0;".into())],
+            ..Default::default()
+        };
+        let user = [PathBuf::from(r"C:\Tools\FakeGame\fake_game.exe")];
+        let results = run_all(&p, &[], &user);
+        let prefs: Vec<&str> = results.iter().filter(|r| r.id.starts_with("gpu_pref:")).map(|r| r.id.as_str()).collect();
+        assert_eq!(prefs.len(), 2, "{prefs:?}");
+        assert!(prefs.iter().any(|id| id.ends_with("GRW.exe")));
+        assert!(prefs.iter().any(|id| id.ends_with("fake_game.exe")));
     }
 
     #[test]

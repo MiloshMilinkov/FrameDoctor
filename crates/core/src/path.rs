@@ -1,12 +1,19 @@
 //! Path normalisation for comparisons.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Lowercase, `\` separators, no `\\?\` prefix, no trailing separator.
 pub fn norm(p: &Path) -> String {
     let s = p.to_string_lossy().replace('/', "\\");
     let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
     s.trim_end_matches('\\').to_lowercase()
+}
+
+/// Same path in its original case, with `\` separators and no `\\?\` prefix, so
+/// `Path` methods work (Windows treats `/` literally inside `\\?\` paths).
+pub fn clean(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy().replace('/', "\\");
+    PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
 }
 
 /// True when `child` is `parent` or inside it (normalised, component-wise).
@@ -23,6 +30,13 @@ mod tests {
     fn norm_handles_prefix_case_and_separators() {
         assert_eq!(norm(Path::new(r"\\?\E:/SteamLibrary/Common\")), r"e:\steamlibrary\common");
         assert_eq!(norm(Path::new(r"D:\Igre\Miloš")), r"d:\igre\miloš");
+    }
+
+    #[test]
+    fn clean_keeps_case_and_fixes_separators() {
+        let c = clean(Path::new(r"\\?\E:/SteamLibrary/Game/a.exe"));
+        assert_eq!(c, PathBuf::from(r"E:\SteamLibrary\Game\a.exe"));
+        assert_eq!(c.file_name().unwrap(), "a.exe");
     }
 
     #[test]
