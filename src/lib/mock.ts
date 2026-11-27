@@ -49,7 +49,20 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
     case "list_sessions":
       return sessions;
     case "load_session":
-      return session;
+      return {
+        record: session,
+        checks: [
+          {
+            id: "pcie_load:NVIDIA GeForce RTX 5070",
+            title: "PCIe speed under load — NVIDIA GeForce RTX 5070",
+            status: "Info",
+            summary: "While the game ran, the GPU linked at PCIe gen 4 instead of gen 5.",
+            why: "",
+            evidence: [],
+            actions: [{ kind: "Steps", text: "Many motherboards and CPUs only support PCIe gen 4, and then nothing is wrong. If yours supports gen 5, check the BIOS PCIe slot setting (Auto or Gen5) and that the card is in the CPU-connected top slot." }],
+          },
+        ],
+      };
     case "take_notices":
       return [];
     default:

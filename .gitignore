@@ -25,3 +25,6 @@ CLAUDE.local.md
 __pycache__/
 .venv/
 *.log
+
+# Superpowers working files (ledger, captures)
+.superpowers/

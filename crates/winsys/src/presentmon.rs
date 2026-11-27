@@ -124,8 +124,13 @@ impl Runner {
         Ok(Runner { exe: exe.to_path_buf(), log: log.to_path_buf(), inner, exit: None })
     }
 
+    /// PresentMon's console output, plus the elevated helper's notes when there are any.
     fn output(&self) -> String {
-        std::fs::read(&self.log).map(|b| decode_output(&b)).unwrap_or_default()
+        let mut text = std::fs::read(&self.log).map(|b| decode_output(&b)).unwrap_or_default();
+        if let Ok(notes) = std::fs::read_to_string(helper_log(&self.log)) {
+            text.push_str(&notes);
+        }
+        text
     }
 
     /// The exit, if PresentMon (or the helper) has already stopped.
@@ -161,15 +166,25 @@ impl Runner {
     }
 }
 
-/// PresentMon writes UTF-16 when its output is a file; the helper's own notes are UTF-8.
-/// Decodes each line in whichever form it is in.
+/// PresentMon writes UTF-16LE when its output is redirected to a file (sometimes with a BOM).
+/// Anything without NUL bytes is read as UTF-8.
 pub fn decode_output(bytes: &[u8]) -> String {
-    if !bytes.contains(&0) {
+    let utf16 = bytes.starts_with(&[0xFF, 0xFE]) || (bytes.len() >= 2 && bytes[1] == 0);
+    if !utf16 {
         return String::from_utf8_lossy(bytes).to_string();
     }
-    // Mixed content: drop NULs that come from UTF-16LE ASCII, which is all PresentMon prints.
-    let ascii: Vec<u8> = bytes.iter().copied().filter(|b| *b != 0 && *b != 0xFF && *b != 0xFE).collect();
-    String::from_utf8_lossy(&ascii).to_string()
+    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    String::from_utf16_lossy(&units).trim_start_matches('\u{feff}').to_string()
+}
+
+/// Where the elevated helper writes its own notes (UTF-8), next to PresentMon's log.
+fn helper_log(log: &Path) -> PathBuf {
+    log.with_extension("helper.log")
+}
+
+/// FrameDoctor's in-progress recording files (`.recording-<pid>.csv` and its logs).
+pub fn is_recording_file(name: &str) -> bool {
+    name.starts_with(".recording-")
 }
 
 /// The sidecar next to FrameDoctor.exe (installed), else the fetched copy in the repo (dev).
@@ -189,9 +204,8 @@ pub fn sidecar_path() -> PathBuf {
 pub fn allowed_csv(csv: &Path, sessions: &Path) -> bool {
     let name = csv.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
     csv.parent().is_some_and(|p| framedoctor_core::path::norm(p) == framedoctor_core::path::norm(sessions))
-        && name.starts_with(".recording-")
+        && is_recording_file(&name)
         && name.ends_with(".csv")
-        && !name.contains("..")
 }
 
 fn allowed_event(name: &str) -> bool {
@@ -215,7 +229,7 @@ pub fn elevated_helper(pid: &str, csv: &str, event: &str) -> u32 {
     let log = csv.with_extension("log");
     let note = |msg: String| {
         use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(helper_log(&log)) {
             let _ = writeln!(f, "[helper] {msg}");
         }
     };
@@ -247,12 +261,12 @@ mod tests {
 
     #[test]
     fn decodes_utf16_presentmon_output() {
-        let mut bytes = b"[helper] started
-".to_vec();
-        bytes.extend("error: access denied.".encode_utf16().flat_map(|u| u.to_le_bytes()));
-        let text = decode_output(&bytes);
-        assert!(text.contains("[helper] started"));
-        assert!(text.contains("error: access denied."), "{text:?}");
+        let utf16: Vec<u8> = "error: access denied.".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        assert_eq!(decode_output(&utf16), "error: access denied.");
+        let mut with_bom = vec![0xFF, 0xFE];
+        with_bom.extend(&utf16);
+        assert_eq!(decode_output(&with_bom), "error: access denied.");
+        assert_eq!(decode_output("Miloš: ok".as_bytes()), "Miloš: ok");
     }
 
     #[test]

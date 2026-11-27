@@ -42,6 +42,9 @@ pub struct SessionSummary {
     pub avg_fps: f32,
     pub low1_fps: f32,
     pub spikes: usize,
+    /// PCIe links read during the recording, so Health Check needn't load the whole session.
+    #[serde(default)]
+    pub pcie: Vec<PcieLink>,
 }
 
 fn slug(game: &str) -> String {
@@ -78,9 +81,8 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// Saves the record (and its summary), filling in `meta.id`. Returns the full file's path.
-pub fn save(dir: &Path, r: &SessionRecord) -> io::Result<PathBuf> {
-    let mut r = r.clone();
+/// Saves the record and its summary, filling in `meta.id`. Returns the summary.
+pub fn save(dir: &Path, mut r: SessionRecord) -> io::Result<SessionSummary> {
     let mut id = session_id(r.meta.started_unix, &r.meta.game);
     let mut n = 2;
     while dir.join(format!("{id}.json")).exists() {
@@ -96,12 +98,12 @@ pub fn save(dir: &Path, r: &SessionRecord) -> io::Result<PathBuf> {
         avg_fps: r.analysis.summary.avg_fps,
         low1_fps: r.analysis.summary.low1_fps,
         spikes: r.analysis.spikes.len(),
+        pcie: r.meta.pcie.clone(),
     };
-    let full = dir.join(format!("{id}.json"));
     let bytes = serde_json::to_vec(&r).map_err(io::Error::other)?;
-    crate::store::write_atomic(&full, &bytes)?;
+    crate::store::write_atomic(&dir.join(format!("{id}.json")), &bytes)?;
     save_json(&dir.join(format!("{id}.summary.json")), &summary)?;
-    Ok(full)
+    Ok(summary)
 }
 
 /// Every readable session summary, newest first.
@@ -173,8 +175,8 @@ mod tests {
     #[test]
     fn save_list_load_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
-        let path = save(dir.path(), &record(1_795_795_140, "Wildlands")).unwrap();
-        assert!(path.exists());
+        let saved = save(dir.path(), record(1_795_795_140, "Wildlands")).unwrap();
+        assert!(dir.path().join(format!("{}.json", saved.id)).exists());
         let list = list(dir.path());
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].game, "Wildlands");
@@ -189,7 +191,7 @@ mod tests {
     fn prune_keeps_20_newest() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..23 {
-            save(dir.path(), &record(1_795_000_000 + i * 60, "g")).unwrap();
+            save(dir.path(), record(1_795_000_000 + i * 60, "g")).unwrap();
         }
         prune(dir.path(), 20);
         let list = list(dir.path());
@@ -202,7 +204,7 @@ mod tests {
     #[test]
     fn list_skips_corrupt_file() {
         let dir = tempfile::tempdir().unwrap();
-        save(dir.path(), &record(1_795_795_140, "ok")).unwrap();
+        save(dir.path(), record(1_795_795_140, "ok")).unwrap();
         std::fs::write(dir.path().join("2026-01-01-000000-bad.summary.json"), b"{nope").unwrap();
         assert_eq!(list(dir.path()).len(), 1);
     }

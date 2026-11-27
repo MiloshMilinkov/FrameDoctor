@@ -76,6 +76,10 @@ impl ChangeLog {
         save_json(&self.path, self)
     }
 
+    pub fn get(&self, id: u64) -> Option<&Change> {
+        self.entries.iter().find(|e| e.id == id)
+    }
+
     pub fn entries(&self) -> &[Change] {
         &self.entries
     }

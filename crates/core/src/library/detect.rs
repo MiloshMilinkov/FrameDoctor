@@ -43,8 +43,7 @@ fn game_dir_under(exe: &Path, root: &Path) -> Option<PathBuf> {
         return None;
     }
     let depth = norm(root).split('\\').count();
-    let original = exe.to_string_lossy().replace('/', "\\");
-    let original = original.strip_prefix(r"\\?\").unwrap_or(&original).to_string();
+    let original = clean(exe).to_string_lossy().to_string();
     let parts: Vec<&str> = original.split('\\').collect();
     // parts[depth] is the first component below root; if it's the exe itself, the game is root.
     if parts.len() <= depth + 1 {

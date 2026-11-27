@@ -53,7 +53,7 @@ export const api = {
   recordingPermission: () => call<RecordingPermission>("recording_permission"),
   allowRecording: (enable: boolean) => call<Change>("allow_recording", { enable }),
   listSessions: () => call<SessionSummary[]>("list_sessions"),
-  loadSession: (id: string) => call<SessionRecord>("load_session", { id }),
+  loadSession: (id: string) => call<{ record: SessionRecord; checks: CheckResult[] }>("load_session", { id }),
   takeNotices: () => call<string[]>("take_notices"),
 };
 

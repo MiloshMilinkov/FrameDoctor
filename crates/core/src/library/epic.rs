@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::library::{Game, Launcher};
+use crate::path::clean;
 
 /// A game from one Epic manifest (JSON). Needs `InstallLocation`; the exe is
 /// `InstallLocation` + `LaunchExecutable` when the manifest names one.
@@ -17,7 +18,7 @@ pub fn parse_item(json: &str) -> Option<Game> {
         .get("LaunchExecutable")
         .and_then(|e| e.as_str())
         .filter(|e| !e.trim().is_empty())
-        .map(|e| install_dir.join(e.replace('/', "\\")));
+        .map(|e| clean(&install_dir.join(e)));
     let name = v
         .get("DisplayName")
         .and_then(|n| n.as_str())

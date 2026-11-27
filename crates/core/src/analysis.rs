@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::apps::is_own_tool;
+
 /// One presented frame: when it started (ms since recording start) and its frame time.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Frame {
@@ -111,12 +113,6 @@ pub fn category(exe_name: &str) -> CauseKind {
     }
 }
 
-/// FrameDoctor and its PresentMon sidecar: their own work while recording is never a cause.
-fn is_own_tool(exe_name: &str) -> bool {
-    let n = exe_name.to_lowercase();
-    n.starts_with("presentmon") || n == "framedoctor.exe"
-}
-
 fn summarize(frames: &[Frame]) -> Summary {
     let n = frames.len();
     if n == 0 {
@@ -187,22 +183,13 @@ struct Series {
     io_median: f64,
 }
 
-fn median_f32(v: &[f32]) -> f32 {
+fn median<T: Copy + Default + PartialOrd>(v: &[T]) -> T {
     let mut c = v.to_vec();
     if c.is_empty() {
-        return 0.0;
+        return T::default();
     }
     let mid = c.len() / 2;
-    *c.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1
-}
-
-fn median_f64(v: &[f64]) -> f64 {
-    let mut c = v.to_vec();
-    if c.is_empty() {
-        return 0.0;
-    }
-    let mid = c.len() / 2;
-    *c.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1
+    *c.select_nth_unstable_by(mid, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)).1
 }
 
 fn series(samples: &[Sample]) -> HashMap<u32, Series> {
@@ -224,8 +211,8 @@ fn series(samples: &[Sample]) -> HashMap<u32, Series> {
         }
     }
     for s in map.values_mut() {
-        s.cpu_median = median_f32(&s.cpu);
-        s.io_median = median_f64(&s.io);
+        s.cpu_median = median(&s.cpu);
+        s.io_median = median(&s.io);
     }
     map
 }

@@ -106,7 +106,7 @@ pub fn string_values(hive: Hive, key: &str) -> Result<Vec<(String, String)>, Pro
         };
         match rc {
             ERROR_SUCCESS if kind == REG_SZ => {
-                let n = String::from_utf16_lossy(&name[..name_len as usize]);
+                let n = from_wide(&name[..name_len as usize]);
                 let d = from_wide(&data[..(data_len as usize / 2).min(data.len())]);
                 out.push((n, d));
             }
@@ -137,7 +137,7 @@ pub fn subkeys(hive: Hive, key: &str) -> Result<Vec<String>, ProbeError> {
         // SAFETY: name buffer sized as passed.
         let rc = unsafe { RegEnumKeyExW(key_handle.0, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
         match rc {
-            ERROR_SUCCESS => out.push(String::from_utf16_lossy(&name[..len as usize])),
+            ERROR_SUCCESS => out.push(from_wide(&name[..len as usize])),
             ERROR_NO_MORE_ITEMS => break,
             e => return Err(perr(&format!("listing {key}"), e)),
         }

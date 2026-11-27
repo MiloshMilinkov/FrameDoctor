@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use framedoctor_core::library::{Game, Launcher, Library, epic, steam, xbox};
 use framedoctor_core::model::Hive;
-use framedoctor_core::path::norm;
+use framedoctor_core::path::{clean, norm};
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 use windows::core::PCWSTR;
 
@@ -27,7 +27,7 @@ fn steam() -> Vec<Library> {
     let Ok(Some(steam_path)) = registry::get_string(Hive::CurrentUser, r"Software\Valve\Steam", "SteamPath") else {
         return Vec::new();
     };
-    let steam_path = PathBuf::from(steam_path.replace('/', "\\"));
+    let steam_path = clean(Path::new(&steam_path));
     let Ok(vdf) = fs::read_to_string(steam_path.join(r"steamapps\libraryfolders.vdf")) else {
         return Vec::new();
     };

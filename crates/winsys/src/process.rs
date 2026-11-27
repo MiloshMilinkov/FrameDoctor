@@ -115,7 +115,7 @@ pub fn find_by_name(name: &str) -> Vec<u32> {
         .collect()
 }
 
-fn filetime_u64(ft: FILETIME) -> u64 {
+pub(crate) fn filetime_u64(ft: FILETIME) -> u64 {
     (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime)
 }
 
@@ -155,11 +155,15 @@ pub fn private_bytes(pid: u32) -> Option<u64> {
 /// Full exe path of a process (works for most processes with a limited handle).
 pub fn exe_path(pid: u32) -> Option<PathBuf> {
     let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
-    let mut buf = vec![0u16; 32_768];
-    let mut len = buf.len() as u32;
-    // SAFETY: buffer and length match.
-    unsafe { QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }.ok()?;
-    Some(PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+    let query = |buf: &mut [u16]| {
+        let mut len = buf.len() as u32;
+        // SAFETY: buffer and length match.
+        unsafe { QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }
+            .ok()
+            .map(|_| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+    };
+    // Almost every path fits on the stack; only very long paths need the 32K-character buffer.
+    query(&mut [0u16; 520]).or_else(|| query(&mut vec![0u16; 32_768]))
 }
 
 /// Creation time (100 ns units) — together with the pid it identifies one process.
@@ -215,7 +219,7 @@ pub fn top_level_windows() -> Vec<(HWND, u32)> {
 
 /// Running processes with an exe path, marking those that own a visible window.
 pub fn running_apps() -> Vec<RunningApp> {
-    let windows: Vec<u32> = top_level_windows().into_iter().map(|(_, pid)| pid).collect();
+    let windows: std::collections::HashSet<u32> = top_level_windows().into_iter().map(|(_, pid)| pid).collect();
     snapshot()
         .into_iter()
         .filter(|p| p.pid > 4)

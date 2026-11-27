@@ -36,6 +36,12 @@ pub fn reopen_args(exe_name: &str) -> Vec<String> {
     }
 }
 
+/// FrameDoctor itself and its PresentMon sidecar: never offered for closing and never a stutter cause.
+pub fn is_own_tool(exe_name: &str) -> bool {
+    let n = exe_name.to_lowercase();
+    n.starts_with("presentmon") || n == "framedoctor.exe"
+}
+
 /// The launcher an exe belongs to, if it is one. Launchers without a library parser map to `User`.
 pub fn launcher_of(exe_name: &str) -> Option<Launcher> {
     match exe_name.to_lowercase().as_str() {

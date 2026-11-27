@@ -2,11 +2,12 @@
   import { onMount } from "svelte";
   import { api, message } from "../lib/api";
   import { formatDuration, formatWhen, live, refreshLive } from "../lib/live.svelte";
-  import type { CauseKind, RecordingPermission, SessionRecord, SessionSummary } from "../lib/types";
+  import type { CauseKind, CheckResult, RecordingPermission, SessionRecord, SessionSummary } from "../lib/types";
   import StutterChart from "../components/StutterChart.svelte";
 
   let sessions = $state<SessionSummary[]>([]);
   let record = $state<SessionRecord | null>(null);
+  let checks = $state<CheckResult[]>([]);
   let selected = $state(-1);
   let permission = $state<RecordingPermission | null>(null);
   let needsPermission = $state(false);
@@ -31,7 +32,9 @@
 
   async function open(id: string) {
     try {
-      record = await api.loadSession(id);
+      const view = await api.loadSession(id);
+      record = view.record;
+      checks = view.checks;
       selected = record.analysis.spikes.length ? 0 : -1;
     } catch (e) {
       status = message(e);
@@ -87,9 +90,6 @@
   }
 
   const spike = $derived(record && selected >= 0 ? record.analysis.spikes[selected] : null);
-  const pcieNotes = $derived(
-    (record?.meta.pcie ?? []).filter((l) => l.max_width > 4 && l.current_gen < l.max_gen),
-  );
 
   $effect(() => {
     if (live.recordedTick) loadList(true);
@@ -186,8 +186,11 @@
             </ul>
           {/if}
 
-          {#each pcieNotes as l (l.gpu)}
-            <p class="hint">While the game ran, {l.gpu} linked at PCIe gen {l.current_gen} instead of gen {l.max_gen}. Many motherboards and CPUs only support gen {l.current_gen}, and then nothing is wrong; otherwise check the BIOS PCIe slot setting.</p>
+          {#each checks as c (c.id)}
+            <div class="hint">
+              <p>{c.summary}</p>
+              {#each c.actions as a, i (i)}{#if a.kind === "Steps"}<p class="muted small">{a.text}</p>{/if}{/each}
+            </div>
           {/each}
 
           {#if record.analysis.spikes.length}

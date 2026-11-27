@@ -22,7 +22,8 @@
   });
   const spikes = $derived(record.analysis.spikes.map((s) => s.t_ms));
   const end = $derived(record.frames.length ? record.frames[record.frames.length - 1].t_ms : 1000);
-  const yMax = $derived(Math.min(250, Math.max(40, Math.ceil((Math.max(...record.analysis.spikes.map((s) => s.frame_ms), record.analysis.summary.p99_ms) * 1.15) / 10) * 10)));
+  const tallest = $derived(record.analysis.spikes.reduce((m, s) => Math.max(m, s.frame_ms), record.analysis.summary.p99_ms));
+  const yMax = $derived(Math.min(250, Math.max(40, Math.ceil((tallest * 1.15) / 10) * 10)));
 
   let view = $state<View>({ x0: 0, x1: 1000, yMax: 50 });
   let lastRecord: SessionRecord | null = null;
@@ -33,15 +34,30 @@
     }
   });
 
+  // Resizing the backing store clears it, so only do it when the size actually changes.
   $effect(() => {
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawChart(ctx, data, spikes, selected, view, { width, height });
+    canvas.getContext("2d")?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    schedule();
+  });
+
+  // Redraw at most once per frame, however many wheel or pointer events arrive.
+  let frame = 0;
+  function schedule() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const ctx = canvas?.getContext("2d");
+      if (ctx) drawChart(ctx, data, spikes, selected, view, { width, height });
+    });
+  }
+
+  $effect(() => {
+    void [data, spikes, selected, view];
+    schedule();
   });
 
   onMount(() => {

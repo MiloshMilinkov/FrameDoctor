@@ -13,6 +13,15 @@ A small Windows tray app that makes games run better by fixing real problems, no
 
 No injection into games, no kernel drivers, no RAM cleaners or registry tweaks, and nothing changes without your click.
 
+## How it was built
+
+FrameDoctor was built with Claude Code, from a written spec through a step-by-step plan, test-first:
+
+- Project rules and commands for the AI agent: [CLAUDE.md](CLAUDE.md)
+- Design spec: [docs/superpowers/specs/2026-11-27-framedoctor-design.md](docs/superpowers/specs/2026-11-27-framedoctor-design.md)
+- Implementation plan, measurements and review: [docs/superpowers/plans/2026-11-27-framedoctor-milestone-1.md](docs/superpowers/plans/2026-11-27-framedoctor-milestone-1.md)
+- The workflow behind it: [claude-workflow](https://github.com/MiloshMilinkov/claude-workflow)
+
 ## License
 
 Copyright © 2026 Miloš Milinkov. All rights reserved.

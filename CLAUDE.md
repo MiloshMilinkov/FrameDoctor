@@ -47,4 +47,11 @@ Deploy: none yet (local installer only). Commit locally; push only when asked.
 ## Gotchas
 
 - `tauri::generate_context!` embeds `dist/`, so run `npm run build` before `cargo build`/`clippy` of `src-tauri` on a clean checkout.
+- The Cargo target dir is the workspace root `target/` (installer: `target/release/bundle/nsis/`). Plain `cargo build` runs Tauri in dev mode; use `npm run bundle` or `--features tauri/custom-protocol` for a real build.
 - In Git Bash, Windows tools with `/flags` need `MSYS_NO_PATHCONV=1` (e.g. `MSYS_NO_PATHCONV=1 powercfg /getactivescheme`).
+- Never import `dxgi.dll`/`d3d12.dll`/`d3d11.dll` into the app binary: overlay tools (RivaTuner) inject into any process that does (~50 MB). `winsys::gpu` loads them at run time and the app runs GPU queries in `FrameDoctor.exe --probe-gpus`. Check with `tasklist /M /FI "PID eq <pid>"`.
+- `main.rs` handles `--elevated …` and `--probe-gpus` before Tauri starts; examples that use elevation must call `elevate::handle_elevated_args` first too.
+- Elevated recordings run PresentMon under `FrameDoctor.exe --elevated presentmon <pid> <csv> <event>`; PresentMon's own `--terminate_on_proc_exit` is not reliable. `FRAMEDOCTOR_TRACE=1` prints recorder progress (`examples/record_session`).
+- PresentMon CSVs start with a UTF-8 BOM and end with a truncated row; its console output is UTF-16 when redirected to a file.
+- Windows process paths are long paths; user-entered 8.3 paths (`OPTIMU~1`) are canonicalised before matching.
+- Browser preview of the UI: `npm run dev` serves sample data from `src/lib/fixtures` when not inside Tauri.

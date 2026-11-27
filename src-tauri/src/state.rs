@@ -25,18 +25,12 @@ pub struct ActiveSession {
     pub notes: Vec<String>,
 }
 
-pub struct ActiveRecording {
-    pub recorder: Recorder,
-    pub game: String,
-    pub started_unix: i64,
-}
-
 pub struct AppState {
     pub settings: Mutex<Settings>,
     pub log: Mutex<ChangeLog>,
     pub health: Mutex<Vec<CheckResult>>,
     pub session: Mutex<Option<ActiveSession>>,
-    pub recording: Mutex<Option<ActiveRecording>>,
+    pub recording: Mutex<Option<Recorder>>,
     pub notices: Mutex<Vec<String>>,
     pub watcher: Mutex<Option<ForegroundWatcher>>,
     /// Discovered libraries and when they were read.
@@ -44,7 +38,7 @@ pub struct AppState {
     /// Foreground decisions per (pid, start time): the game, or None for "not a game".
     pub seen: Mutex<HashMap<(u32, u64), Option<GameRef>>>,
     /// The most recent game that took the foreground (for "Record the running game").
-    pub last_game: Mutex<Option<(u32, GameRef)>>,
+    pub last_game: Mutex<Option<GameRef>>,
 }
 
 impl AppState {
@@ -58,8 +52,10 @@ impl AppState {
         if let Some(q) = log.quarantined {
             notices.push(format!("The change history couldn't be read and was started fresh. The old file was kept as {}.", q.display()));
         }
+        let mut settings = settings.value;
+        settings.user_paths = long_paths(settings.user_paths);
         AppState {
-            settings: Mutex::new(settings.value),
+            settings: Mutex::new(settings),
             log: Mutex::new(log.value),
             health: Mutex::new(Vec::new()),
             session: Mutex::new(None),
@@ -82,14 +78,13 @@ impl AppState {
         }
     }
 
-    /// The user's game folders/exes in their long form (an 8.3 short path such as
-    /// `C:\Users\OPTIMU~1\...` would never match the long paths Windows reports for processes).
     pub fn user_paths(&self) -> Vec<PathBuf> {
-        let raw = self.settings.lock().map(|s| s.user_paths.clone()).unwrap_or_default();
-        raw.into_iter().map(|p| std::fs::canonicalize(&p).map(|c| framedoctor_core::path::clean(&c)).unwrap_or(p)).collect()
+        self.settings.lock().map(|s| s.user_paths.clone()).unwrap_or_default()
     }
 }
 
-pub fn unix_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+/// User game folders/exes in their long form. An 8.3 short path (`C:\Users\OPTIMU~1\...`)
+/// would never match the long paths Windows reports for processes, so paths are stored long.
+pub fn long_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths.into_iter().map(|p| std::fs::canonicalize(&p).map(|c| framedoctor_core::path::clean(&c)).unwrap_or(p)).collect()
 }

@@ -16,7 +16,9 @@ use framedoctor_winsys::recorder::{RecordError, Recorder};
 use framedoctor_winsys::{elevate, libraries, paths, power, process};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::state::{ActiveRecording, ActiveSession, AppState, unix_now};
+use framedoctor_core::clock::unix_now;
+
+use crate::state::{ActiveSession, AppState};
 use crate::tray;
 
 const LIBRARY_TTL: Duration = Duration::from_secs(600);
@@ -78,25 +80,38 @@ pub fn invalidate_libraries(app: &AppHandle) {
     state.seen.lock().unwrap().clear();
 }
 
-/// Runs on the watcher thread for every focus change; heavy work goes to its own thread.
+/// Runs on the watcher thread for every focus change. A cached decision is used directly;
+/// anything that reads the disk (libraries, exe paths) runs on its own thread so the hook
+/// thread never blocks.
 fn on_foreground(app: &AppHandle, pid: u32) {
     let Some(start) = process::start_time(pid) else { return };
-    let state = app.state::<AppState>();
-    let cached = state.seen.lock().unwrap().get(&(pid, start)).cloned();
-    let game = match cached {
-        Some(g) => g,
+    let cached = app.state::<AppState>().seen.lock().unwrap().get(&(pid, start)).cloned();
+    match cached {
+        Some(None) => {}
+        Some(Some(game)) => game_in_focus(app, pid, start, game),
         None => {
-            let g = process::exe_path(pid).and_then(|exe| detect::game_for_exe(&exe, &libraries(app), &state.user_paths()));
-            let mut seen = state.seen.lock().unwrap();
-            if seen.len() > 512 {
-                seen.clear();
-            }
-            seen.insert((pid, start), g.clone());
-            g
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                let state = handle.state::<AppState>();
+                let game = process::exe_path(pid).and_then(|exe| detect::game_for_exe(&exe, &libraries(&handle), &state.user_paths()));
+                {
+                    let mut seen = state.seen.lock().unwrap();
+                    if seen.len() > 512 {
+                        seen.clear();
+                    }
+                    seen.insert((pid, start), game.clone());
+                }
+                if let Some(game) = game {
+                    game_in_focus(&handle, pid, start, game);
+                }
+            });
         }
-    };
-    let Some(game) = game else { return };
-    *state.last_game.lock().unwrap() = Some((pid, game.clone()));
+    }
+}
+
+fn game_in_focus(app: &AppHandle, pid: u32, start: u64, game: GameRef) {
+    let state = app.state::<AppState>();
+    *state.last_game.lock().unwrap() = Some(game.clone());
     if state.session.lock().unwrap().is_some() {
         return;
     }
@@ -122,13 +137,6 @@ fn start_session(app: &AppHandle, pid: u32, start_time: u64, game: GameRef) {
         session::profile_for(&s, &game)
     };
     let Some(profile) = profile else { return };
-    {
-        // Claim the session slot first so a second focus event can't start another one.
-        let session = state.session.lock().unwrap();
-        if session.is_some() {
-            return;
-        }
-    }
     let (active, schemes) = power::schemes().unwrap_or_default();
     let running = process::running_apps();
     let plan = session::plan(&profile, &game, &active, &schemes, &running);
@@ -191,11 +199,11 @@ fn resume(app: &AppHandle, journal: Journal) {
 
 /// Another running process from the same install folder (launcher → game handoff, restarts).
 fn same_game_process(game: &GameRef, except: u32) -> Option<u32> {
-    process::running_apps()
+    process::snapshot()
         .into_iter()
-        .filter(|r| r.pid != except && detect::same_game(game, &r.exe) && !detect::is_helper_exe(&r.exe_name))
-        .map(|r| r.pid)
-        .next()
+        .filter(|p| p.pid != except && p.pid > 4 && !detect::is_helper_exe(&p.name))
+        .find(|p| process::exe_path(p.pid).is_some_and(|exe| detect::same_game(game, &exe)))
+        .map(|p| p.pid)
 }
 
 fn wait_for_game_end(app: &AppHandle, mut pid: u32, game: GameRef) {
@@ -228,7 +236,7 @@ fn wait_for_game_end(app: &AppHandle, mut pid: u32, game: GameRef) {
 pub fn end_session(app: &AppHandle) {
     let state = app.state::<AppState>();
     let Some(active) = state.session.lock().unwrap().take() else { return };
-    let recording_pid = state.recording.lock().unwrap().as_ref().map(|r| r.recorder.pid());
+    let recording_pid = state.recording.lock().unwrap().as_ref().map(|r| r.pid());
     if recording_pid == Some(active.pid) {
         finish_recording(app);
     }
@@ -251,12 +259,12 @@ pub fn start_recording(app: &AppHandle, pid: u32, game: &GameRef, elevated: bool
         return Err(RecordError::Other("A recording is already running.".into()));
     }
     let recorder = Recorder::start(&paths::sessions_dir(), pid, &game.name, &game.exe, elevated)?;
-    *state.recording.lock().unwrap() = Some(ActiveRecording { recorder, game: game.name.clone(), started_unix: unix_now() });
+    *state.recording.lock().unwrap() = Some(recorder);
     let _ = app.emit("recording-changed", ());
     let handle = app.clone();
     std::thread::spawn(move || {
         let _ = process::wait_exit(pid);
-        let still = handle.state::<AppState>().recording.lock().unwrap().as_ref().is_some_and(|r| r.recorder.pid() == pid);
+        let still = handle.state::<AppState>().recording.lock().unwrap().as_ref().is_some_and(|r| r.pid() == pid);
         if still {
             finish_recording(&handle);
         }
@@ -267,13 +275,14 @@ pub fn start_recording(app: &AppHandle, pid: u32, game: &GameRef, elevated: bool
 /// Stops the current recording (if any), saves it and tells the UI.
 pub fn finish_recording(app: &AppHandle) -> Option<Result<framedoctor_core::record::SessionSummary, RecordError>> {
     let state = app.state::<AppState>();
-    let active = state.recording.lock().unwrap().take()?;
-    let result = active.recorder.stop();
+    let recorder = state.recording.lock().unwrap().take()?;
+    let game = recorder.game().to_string();
+    let result = recorder.stop();
     match &result {
         Ok(summary) => {
             let _ = app.emit("session-recorded", summary.clone());
         }
-        Err(e) => state.notice(format!("The recording of {} wasn't saved: {e}", active.game)),
+        Err(e) => state.notice(format!("The recording of {game} wasn't saved: {e}")),
     }
     let _ = app.emit("recording-changed", ());
     Some(result)
@@ -285,7 +294,7 @@ pub fn current_game(app: &AppHandle) -> Option<(u32, GameRef)> {
     if let Some(s) = state.session.lock().unwrap().as_ref() {
         return Some((s.pid, s.game.clone()));
     }
-    let (_, game) = state.last_game.lock().unwrap().clone()?;
+    let game = state.last_game.lock().unwrap().clone()?;
     let pid = *process::pids_for_exe(Path::new(&game.exe)).first()?;
     Some((pid, game))
 }

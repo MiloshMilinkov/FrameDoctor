@@ -18,7 +18,7 @@ use windows::Win32::System::Performance::{
 use windows::Win32::System::Threading::{GetExitCodeProcess, GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::core::{PCWSTR, w};
 
-use crate::process::{OwnedHandle, open, snapshot};
+use crate::process::{OwnedHandle, filetime_u64, open, snapshot};
 
 struct Tracked {
     handle: OwnedHandle,
@@ -60,8 +60,7 @@ fn times(h: &OwnedHandle) -> Option<(u64, u64)> {
         GetProcessTimes(h.0, &mut c, &mut e, &mut k, &mut u).ok()?;
         GetProcessIoCounters(h.0, &mut io).ok()?;
     }
-    let ft = |f: windows::Win32::Foundation::FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
-    Some((ft(k) + ft(u), io.ReadTransferCount + io.WriteTransferCount))
+    Some((filetime_u64(k) + filetime_u64(u), io.ReadTransferCount + io.WriteTransferCount))
 }
 
 fn alive(h: &OwnedHandle) -> bool {
@@ -157,7 +156,9 @@ impl Sampler {
     fn refresh(&mut self) -> Vec<(u32, u64, u64)> {
         let mut deltas = Vec::new();
         let snap = snapshot();
-        self.procs.retain(|pid, t| snap.iter().any(|p| p.pid == *pid) && alive(&t.handle));
+        let live: std::collections::HashSet<u32> = snap.iter().map(|p| p.pid).collect();
+        // alive() also catches a reused pid whose old process we still hold.
+        self.procs.retain(|pid, t| live.contains(pid) && alive(&t.handle));
         for p in snap.iter().filter(|p| p.pid > 4) {
             match self.procs.get_mut(&p.pid) {
                 Some(t) => {

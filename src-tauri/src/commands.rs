@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use framedoctor_core::apps::{CloseMethod, close_method, launcher_of};
+use framedoctor_core::apps::{CloseMethod, close_method, is_own_tool, launcher_of};
 use framedoctor_core::changelog::{Change, Source, UndoOutcome};
 use framedoctor_core::checks::{Action, CheckResult, gpu, run_all};
 use framedoctor_core::library::{Game, Launcher};
@@ -19,7 +19,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::session_manager;
-use crate::state::{AppState, unix_now};
+use framedoctor_core::clock::unix_now;
+
+use crate::state::{AppState, long_paths};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -37,11 +39,8 @@ pub async fn run_health_check(app: AppHandle) -> Result<Vec<CheckResult>, String
         let probe = WinProbe { user_paths: user_paths.clone(), gpu_out_of_process: true };
         let mut results = run_all(&probe, &seen, &user_paths);
         // Check 5's load part: the PCIe link read during the most recent recording.
-        let dir = paths::sessions_dir();
-        if let Some(latest) = record::list(&dir).first()
-            && let Ok(r) = record::load(&dir, &latest.id)
-        {
-            results.extend(gpu::pcie_under_load(&r.meta.pcie));
+        if let Some(latest) = record::list(&paths::sessions_dir()).first() {
+            results.extend(gpu::pcie_under_load(&latest.pcie));
         }
         *state.health.lock().unwrap() = results.clone();
         results
@@ -64,7 +63,7 @@ pub async fn apply_fix(app: AppHandle, result_id: String, action_index: usize) -
         };
         let mut log = state.log.lock().unwrap();
         let id = log.apply(&WinActions::new(), Source::Health { check: result_id }, &label, after, unix_now()).map_err(|e| e.to_string())?;
-        log.entries().iter().find(|c| c.id == id).cloned().ok_or_else(|| "change not found".to_string())
+        log.get(id).cloned().ok_or_else(|| "change not found".to_string())
     })
     .await?
 }
@@ -92,7 +91,8 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-pub async fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
+pub async fn save_settings(app: AppHandle, mut settings: Settings) -> Result<(), String> {
+    settings.user_paths = long_paths(settings.user_paths);
     blocking(move || {
         let state = app.state::<AppState>();
         let old = state.settings.lock().unwrap().clone();
@@ -149,10 +149,10 @@ pub struct AppChoice {
 pub async fn running_apps() -> Result<Vec<AppChoice>, String> {
     blocking(|| {
         let mut by_name: BTreeMap<String, AppChoice> = BTreeMap::new();
-        let windows_dir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
+        let windows_dir = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
         for r in process::running_apps() {
-            if r.exe.to_string_lossy().to_lowercase().starts_with(&windows_dir) {
-                continue; // Windows' own processes are never offered
+            if framedoctor_core::path::is_under(&r.exe, &windows_dir) || is_own_tool(&r.exe_name) {
+                continue; // Windows' own processes and FrameDoctor's are never offered
             }
             let e = by_name.entry(r.exe_name.to_lowercase()).or_insert_with(|| AppChoice {
                 exe_name: r.exe_name.clone(),
@@ -164,7 +164,7 @@ pub async fn running_apps() -> Result<Vec<AppChoice>, String> {
             e.has_windows |= r.has_windows;
             e.closeable = close_method(&e.exe_name, e.has_windows) != CloseMethod::Unsupported;
         }
-        by_name.into_values().filter(|a| a.exe_name.to_lowercase() != "framedoctor.exe").collect()
+        by_name.into_values().collect()
     })
     .await
 }
@@ -205,7 +205,7 @@ pub struct RecordingStatus {
 
 #[tauri::command]
 pub fn recording_status(state: State<'_, AppState>) -> Option<RecordingStatus> {
-    state.recording.lock().unwrap().as_ref().map(|r| RecordingStatus { game: r.game.clone(), started_unix: r.started_unix })
+    state.recording.lock().unwrap().as_ref().map(|r| RecordingStatus { game: r.game().to_string(), started_unix: r.started_unix() })
 }
 
 fn record_error(e: RecordError) -> String {
@@ -258,7 +258,7 @@ pub async fn allow_recording(app: AppHandle, enable: bool) -> Result<Change, Str
         let id = log
             .apply(&WinActions::new(), Source::App, title, Setting::PerfLogUsersMember { member: enable }, unix_now())
             .map_err(|e| e.to_string())?;
-        log.entries().iter().find(|c| c.id == id).cloned().ok_or_else(|| "change not found".to_string())
+        log.get(id).cloned().ok_or_else(|| "change not found".to_string())
     })
     .await?
 }
@@ -268,9 +268,21 @@ pub fn list_sessions() -> Vec<SessionSummary> {
     record::list(&paths::sessions_dir())
 }
 
+/// A recording plus the checks it informs (PCIe speed under load), worded by the engine.
+#[derive(Serialize)]
+pub struct SessionView {
+    pub record: SessionRecord,
+    pub checks: Vec<CheckResult>,
+}
+
 #[tauri::command]
-pub async fn load_session(id: String) -> Result<SessionRecord, String> {
-    blocking(move || record::load(&paths::sessions_dir(), &id).map_err(|e| format!("couldn't open that session: {e}"))).await?
+pub async fn load_session(id: String) -> Result<SessionView, String> {
+    blocking(move || {
+        let record = record::load(&paths::sessions_dir(), &id).map_err(|e| format!("couldn't open that session: {e}"))?;
+        let checks = gpu::pcie_under_load(&record.meta.pcie).into_iter().filter(|c| c.status != framedoctor_core::checks::Status::Ok).collect();
+        Ok(SessionView { record, checks })
+    })
+    .await?
 }
 
 #[tauri::command]

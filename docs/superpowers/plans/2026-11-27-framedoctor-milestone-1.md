@@ -445,7 +445,29 @@ src/
 
 ## Measurements
 
-(filled in during Tasks 2, 10, 11, 13, 15, 17, 19, 21)
+All on the development PC: Windows 11 build 26300, 16 hardware threads, NVIDIA GeForce RTX 5070, 2 × Kingston KF3600C18D4/16GX, displays 2560×1440 @ 200 Hz and 1920×1080 @ 60 Hz. CPU % is of one core.
+
+| What | Result | Target |
+|---|---|---|
+| Installer (NSIS, incl. PresentMon 2.6.0) | 1.67 MiB (`FrameDoctor_0.1.0_x64-setup.exe`); app exe 3.76 MiB uncompressed | ≤ 10 MB without PresentMon |
+| Idle in tray, Session Mode on, watcher running, 300 s | 0.0000 % CPU, 3.3 MB private, 1 process | ≈ 0 % CPU, < 30 MB |
+| Window open (WebView2 running) | 7 processes, ~165–215 MB private in total | (not a target) |
+| After closing the window | WebView2 processes exit; back to 1 process | no WebView2 left |
+| Foreground watcher alone, 60 s | 0.0000 % CPU, 0.9 MB | ≈ 0 % |
+| Sampler during a recording (500 ms ticks), 60 s | 0.885 % of one core ≈ 0.06 % of the CPU, 5.4 MB | recording overhead < 1 % |
+| Analysis of a 3 h, 144 fps session (1.55 M frames) | ~0.15 s (release) | < 2 s |
+| Chart decimation of 1.55 M points | < 50 ms (Vitest) | < 50 ms |
+
+Findings recorded while measuring:
+
+- **R2 (WebView2 lifetime):** closing the window destroys the webview and all `msedgewebview2.exe` children exit.
+- **RivaTuner injection:** RTSS (MSI Afterburner) injects `RTSSHooks64.dll` into any process that imports `dxgi.dll`/`d3d12.dll`; that cost the tray process ~50 MB (57 MB private). GPU queries now load those DLLs at run time in a short-lived `--probe-gpus` child, bringing the tray back to 3.3 MB.
+- **R3 (RAM):** this firmware reports `Speed` 3600 and `ConfiguredClockSpeed` 3600 (MT/s) for an XMP-enabled kit; the part-number decoder also gives 3600.
+- **R4 (PCIe):** link properties are readable without admin; idle x16 gen 4 of 5; under fake_game load still gen 4 (likely the board's limit), so the under-load result is Info, not Warn.
+- **R5 (ReBAR):** `D3D12_OPTIONS16` is available; `GPUUploadHeapSupported` = true.
+- **R1 (recording permission):** PresentMon without admin exits with code 6 and says it needs admin or "Performance Log Users"; group route offered in the app, untested here (needs a sign-out).
+- **PresentMon `--terminate_on_proc_exit`:** did not stop an elevated PresentMon when the game exited (and it kept its CSV locked), so FrameDoctor ends the trace itself through an elevated helper.
+- **End to end:** fake_game session applied Ultimate Performance and closed Character Map, restored both ~3 s after exit; after killing FrameDoctor mid-session, the next start restored both. A 31.6 s fake_game recording found all 6 scripted hitches (~97 ms) and named a disk-load process (507 MB/s) on the 3 it overlapped.
 
 ## Review
 

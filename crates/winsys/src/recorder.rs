@@ -14,7 +14,9 @@ use framedoctor_core::presentmon::{PmFailure, classify_failure, parse_csv};
 use framedoctor_core::record::{self, SessionMeta, SessionRecord, SessionSummary};
 use framedoctor_core::traits::ActionError;
 
-use crate::presentmon::{Runner, RunnerExit, sidecar_path};
+use framedoctor_core::clock::unix_now;
+
+use crate::presentmon::{Runner, RunnerExit, is_recording_file, sidecar_path};
 use crate::qpc;
 use crate::sampler::Sampler;
 
@@ -91,15 +93,12 @@ fn clean_stale(dir: &Path) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
-        if name.starts_with(".recording-") && (old || name.ends_with(".csv")) {
+        if is_recording_file(&name) && (old || name.ends_with(".csv")) {
             let _ = fs::remove_file(e.path());
         }
     }
 }
 
-fn unix_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
-}
 
 fn failure(exit: &RunnerExit) -> RecordError {
     match classify_failure(exit.code, &exit.output) {
@@ -178,6 +177,14 @@ impl Recorder {
         self.pid
     }
 
+    pub fn game(&self) -> &str {
+        &self.game
+    }
+
+    pub fn started_unix(&self) -> i64 {
+        self.started_unix
+    }
+
     /// Ends the recording (whether or not the game is still running), analyses it and saves the session.
     pub fn stop(mut self) -> Result<SessionSummary, RecordError> {
         let exit = self.runner.stop();
@@ -217,10 +224,9 @@ impl Recorder {
             samples: sampled.samples,
             analysis,
         };
-        let path = record::save(&self.dir, &rec).map_err(|e| RecordError::Other(format!("couldn't save the session: {e}")))?;
+        let summary = record::save(&self.dir, rec).map_err(|e| RecordError::Other(format!("couldn't save the session: {e}")))?;
         record::prune(&self.dir, KEEP_SESSIONS);
-        let id = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        record::list(&self.dir).into_iter().find(|s| s.id == id).ok_or_else(|| RecordError::Other("saved session not found".into()))
+        Ok(summary)
     }
 }
 

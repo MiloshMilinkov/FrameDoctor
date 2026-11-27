@@ -10,6 +10,7 @@ pub mod analysis;
 pub mod apps;
 pub mod changelog;
 pub mod checks;
+pub mod clock;
 pub mod journal;
 pub mod library;
 pub mod model;
