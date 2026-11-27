@@ -1,0 +1,12 @@
+[package]
+name = "framedoctor-core"
+description = "FrameDoctor rules, models, parsers and analysis (no Windows dependencies)"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

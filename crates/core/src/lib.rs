@@ -1,0 +1,7 @@
+/*
+ * FrameDoctor
+ * Copyright (c) 2026 Miloš Milinkov. All rights reserved.
+ * Proprietary and confidential. Use, copying, modification or distribution
+ * without written permission is prohibited. See the LICENSE file.
+ */
+//! FrameDoctor core: every rule, model and parser, with no Windows dependencies.
