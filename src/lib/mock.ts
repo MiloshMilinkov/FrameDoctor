@@ -40,6 +40,15 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
         { exe_name: "TabletDriver.exe", exe: "C:\\Tools\\TabletDriver.exe", has_windows: false, closeable: false, launcher: false },
       ];
     case "session_status":
+      return {
+        game: "Crimson Desert Enhanced",
+        pid: 4242,
+        started_unix: Math.floor(Date.now() / 1000) - 600,
+        changes: ["Raise the power plan for the game", "Close OneDrive.exe during the game"],
+        notes: [],
+        recording: true,
+        in_focus: true,
+      };
     case "recording_status":
       return null;
     case "recording_permission":

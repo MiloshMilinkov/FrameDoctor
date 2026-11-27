@@ -84,6 +84,10 @@ pub fn invalidate_libraries(app: &AppHandle) {
 /// anything that reads the disk (libraries, exe paths) runs on its own thread so the hook
 /// thread never blocks.
 fn on_foreground(app: &AppHandle, pid: u32) {
+    // While a session runs, the UI shows whether the game has focus.
+    if app.state::<AppState>().session.lock().unwrap().is_some() {
+        let _ = app.emit("session-changed", ());
+    }
     let Some(start) = process::start_time(pid) else { return };
     let cached = app.state::<AppState>().seen.lock().unwrap().get(&(pid, start)).cloned();
     match cached {

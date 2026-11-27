@@ -82,6 +82,7 @@
     await refreshLive();
   }
 
+  const boardState = $derived(live.session ? (live.session.in_focus ? "focus" : "background") : settings?.session_mode ? "waiting" : "off");
   const selectable = $derived(apps.filter((a) => a.closeable && !settings?.default_profile.close_apps.some((x) => x.exe_name.toLowerCase() === a.exe_name.toLowerCase())));
   const unsafeApps = $derived(apps.filter((a) => !a.closeable));
   const pickedLauncher = $derived(apps.find((a) => a.exe_name === pick)?.launcher ?? false);
@@ -102,21 +103,33 @@
 
   {#if error}<p class="error">{error}</p>{/if}
 
-  {#if live.session}
-    <div class="active">
-      <div>
-        <h2>Session running for {live.session.game}</h2>
-        <p class="muted">Started {formatWhen(live.session.started_unix)}.</p>
-        {#if live.session.changes.length}
-          <ul>{#each live.session.changes as c, i (i)}<li>{c}</li>{/each}</ul>
-        {:else}
-          <p>Nothing needed changing.</p>
-        {/if}
-        {#each live.session.notes as n, i (i)}<p class="muted">{n}</p>{/each}
-      </div>
-      <button class="secondary" onclick={endNow}>End session now</button>
+  <div class="board {boardState}" role="status" aria-live="polite">
+    <span class="lamp" aria-hidden="true"></span>
+    <div class="board-text">
+      {#if live.session}
+        <h2>{live.session.in_focus ? `${live.session.game} is in focus` : `${live.session.game} is in the background`}</h2>
+        <p>
+          {live.session.in_focus ? "Your PC is prepared for it." : "Your PC stays prepared until the game closes."}
+          Everything goes back when the game closes. Started {formatWhen(live.session.started_unix)}.
+        </p>
+        <ul class="prepared">
+          {#each live.session.changes as c, i (i)}<li><span class="tick" aria-hidden="true">✓</span>{c}</li>{/each}
+          {#if !live.session.changes.length}<li><span class="tick" aria-hidden="true">✓</span>Already prepared: nothing needed changing</li>{/if}
+          {#if live.session.recording}<li><span class="rec" aria-hidden="true"></span>Recording frame times</li>{/if}
+        </ul>
+        {#each live.session.notes as n, i (i)}<p class="muted small">{n}</p>{/each}
+      {:else if settings?.session_mode}
+        <h2>Waiting for a game</h2>
+        <p>When a game takes focus, FrameDoctor prepares the PC and shows it here.</p>
+      {:else}
+        <h2>Session Mode is off</h2>
+        <p>Turn it on below to prepare the PC automatically whenever you play.</p>
+      {/if}
     </div>
-  {/if}
+    {#if live.session}
+      <button class="secondary" onclick={endNow}>End session now</button>
+    {/if}
+  </div>
 
   {#if settings}
     <label class="switch-row">
@@ -206,20 +219,92 @@
 </section>
 
 <style>
-  .active {
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 14px 16px;
+  .board {
+    display: grid;
+    grid-template-columns: 30px 1fr auto;
+    gap: 14px;
+    align-items: start;
+    padding: 16px 18px;
     margin-bottom: 18px;
-    background: #ecf7f3;
-    border: 1px solid #bfe3d7;
-    border-left: 4px solid var(--ok);
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-left: 5px solid var(--rule-strong);
     border-radius: 6px;
   }
-  .active ul {
-    margin: 6px 0 0;
-    padding-left: 18px;
+  .board-text {
+    display: grid;
+    gap: 6px;
+  }
+  .board.focus {
+    background: #ecf7f3;
+    border-color: #bfe3d7;
+    border-left-color: var(--ok);
+  }
+  .board.background {
+    background: #fff8ec;
+    border-color: #ecd2a6;
+    border-left-color: var(--warn);
+  }
+  .lamp {
+    position: relative;
+    width: 18px;
+    height: 18px;
+    margin: 4px 0 0 4px;
+    border-radius: 50%;
+    background: #b9c3ce;
+  }
+  .waiting .lamp {
+    background: transparent;
+    border: 3px solid #9aa8b6;
+  }
+  .background .lamp {
+    background: var(--warn);
+  }
+  .focus .lamp {
+    background: var(--ok);
+  }
+  /* One live signal: the lamp breathes while the game has focus. */
+  .focus .lamp::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    border: 2px solid var(--ok);
+    animation: breathe 2.4s ease-out infinite;
+  }
+  @keyframes breathe {
+    from {
+      transform: scale(0.6);
+      opacity: 0.9;
+    }
+    to {
+      transform: scale(1.5);
+      opacity: 0;
+    }
+  }
+  .prepared {
+    list-style: none;
+    margin: 2px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 3px;
+  }
+  .tick {
+    display: inline-block;
+    width: 20px;
+    color: var(--ok);
+    font-weight: 700;
+  }
+  .background .tick {
+    color: var(--warn);
+  }
+  .rec {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin: 0 11px 1px 2px;
+    border-radius: 50%;
+    background: #b8322f;
   }
   .switch-row {
     display: flex;

@@ -36,7 +36,7 @@
     {/each}
     <div class="status" aria-live="polite">
       {#if live.session}
-        <span class="dot on"></span>Session running for <strong>{live.session.game}</strong>
+        <span class="dot" class:on={live.session.in_focus} class:away={!live.session.in_focus}></span>PC prepared for <strong>{live.session.game}</strong>{live.session.in_focus ? "" : " (in the background)"}
       {:else if live.recording}
         <span class="dot rec"></span>Recording {live.recording.game}
       {:else}
@@ -134,6 +134,9 @@
   }
   .dot.on {
     background: #49c3a3;
+  }
+  .dot.away {
+    background: #e0a24a;
   }
   .dot.rec {
     background: #f08a84;

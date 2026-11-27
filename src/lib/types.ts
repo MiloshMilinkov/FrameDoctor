@@ -92,6 +92,7 @@ export interface SessionStatus {
   changes: string[];
   notes: string[];
   recording: boolean;
+  in_focus: boolean;
 }
 
 export interface RecordingStatus {

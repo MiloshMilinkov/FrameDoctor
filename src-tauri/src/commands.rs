@@ -14,6 +14,7 @@ use framedoctor_core::setting::Setting;
 use framedoctor_winsys::actions::WinActions;
 use framedoctor_winsys::probe::WinProbe;
 use framedoctor_winsys::recorder::RecordError;
+use framedoctor_winsys::foreground::foreground_pid;
 use framedoctor_winsys::{elevate, paths, process};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -184,11 +185,14 @@ pub struct SessionStatus {
     pub changes: Vec<String>,
     pub notes: Vec<String>,
     pub recording: bool,
+    /// The game (or another process from its folder) has the foreground right now.
+    pub in_focus: bool,
 }
 
 #[tauri::command]
 pub fn session_status(state: State<'_, AppState>) -> Option<SessionStatus> {
     let recording = state.recording.lock().unwrap().is_some();
+    let foreground = foreground_pid();
     state.session.lock().unwrap().as_ref().map(|s| SessionStatus {
         game: s.game.name.clone(),
         pid: s.pid,
@@ -196,6 +200,9 @@ pub fn session_status(state: State<'_, AppState>) -> Option<SessionStatus> {
         changes: s.journal.entries.iter().map(|e| e.title.clone()).collect(),
         notes: s.notes.clone(),
         recording,
+        in_focus: foreground.is_some_and(|fg| {
+            fg == s.pid || process::exe_path(fg).is_some_and(|exe| framedoctor_core::library::detect::same_game(&s.game, &exe))
+        }),
     })
 }
 
