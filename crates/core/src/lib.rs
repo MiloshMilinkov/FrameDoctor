@@ -6,8 +6,12 @@
  */
 //! FrameDoctor core: every rule, model and parser, with no Windows dependencies.
 
+pub mod changelog;
 pub mod model;
 pub mod path;
 pub mod setting;
 pub mod store;
 pub mod traits;
+
+#[cfg(test)]
+pub(crate) mod testutil;
