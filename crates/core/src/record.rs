@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::analysis::{Analysis, Frame, Sample};
+use crate::analysis::{Analysis, Frame, Sample, analyze, rendered_frames};
 use crate::model::PcieLink;
 use crate::store::save_json;
 
@@ -130,6 +130,25 @@ pub fn load(dir: &Path, id: &str) -> io::Result<SessionRecord> {
     serde_json::from_slice(&bytes).map_err(io::Error::other)
 }
 
+/// Runs the current analysis again on a saved recording (for recordings made by an older
+/// version). Stored frames become the game's rendered frames; the game is the sampled process
+/// with the recording's exe name.
+pub fn reanalyze(mut r: SessionRecord) -> SessionRecord {
+    let exe_name = r.meta.exe.file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let game_pid = r
+        .samples
+        .iter()
+        .flat_map(|s| s.procs.iter())
+        .filter(|p| p.name.to_lowercase() == exe_name || exe_name.is_empty())
+        .max_by(|a, b| a.cpu_pct.total_cmp(&b.cpu_pct))
+        .map(|p| p.pid)
+        .unwrap_or(0);
+    r.analysis = analyze(&r.frames, &r.samples, game_pid);
+    r.frames = rendered_frames(&r.frames).0;
+    r.meta.duration_s = r.analysis.summary.duration_s;
+    r
+}
+
 /// Deletes all but the `keep` newest sessions, and any session file without a summary.
 pub fn prune(dir: &Path, keep: usize) {
     let kept: Vec<String> = list(dir).into_iter().take(keep).map(|s| s.id).collect();
@@ -163,7 +182,7 @@ mod tests {
             frames: vec![Frame { t_ms: 0.0, frame_ms: 16.7 }, Frame { t_ms: 16.7, frame_ms: 16.7 }],
             samples: vec![],
             analysis: Analysis {
-                summary: Summary { frames: 2, duration_s: 0.03, avg_fps: 60.0, low1_fps: 59.0, low01_fps: 59.0, p99_ms: 16.7 },
+                summary: Summary { frames: 2, duration_s: 0.03, avg_fps: 60.0, low1_fps: 59.0, low01_fps: 59.0, p99_ms: 16.7, frame_generation: false, presented_fps: 60.0 },
                 spikes: vec![],
                 offenders: vec![],
             },
@@ -213,6 +232,26 @@ mod tests {
         prune(dir.path(), 20);
         assert!(!dir.path().join("2020-01-01-000000-orphan.json").exists());
         assert_eq!(list(dir.path()).len(), 1);
+    }
+
+    #[test]
+    fn reanalyze_folds_generated_frames_and_finds_the_game() {
+        use crate::analysis::{ProcSample, Sample};
+        let mut r = record(1_795_795_140, "g");
+        r.frames = (0..2000)
+            .map(|i| Frame { t_ms: f64::from(i) * 8.5, frame_ms: if i % 2 == 0 { 0.5 } else { 16.5 } })
+            .collect();
+        r.samples = vec![Sample {
+            t_ms: 0.0,
+            procs: vec![ProcSample { pid: 77, name: "x.exe".into(), cpu_pct: 300.0, io_bps: 0.0, gpu_pct: 98.0 }],
+            hard_faults_ps: 0.0,
+            avail_mb: 16_000.0,
+        }];
+        let again = reanalyze(r);
+        assert!(again.analysis.summary.frame_generation);
+        assert!(again.frames.len() <= 1001);
+        assert!(again.frames.iter().all(|f| f.frame_ms > 10.0));
+        assert!((again.meta.duration_s - again.analysis.summary.duration_s).abs() < 0.01);
     }
 
     #[test]

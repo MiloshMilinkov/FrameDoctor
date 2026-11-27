@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use framedoctor_core::analysis::{Sample, analyze};
+use framedoctor_core::analysis::{Sample, analyze, rendered_frames};
 use framedoctor_core::model::PcieLink;
 use framedoctor_core::presentmon::{PmFailure, classify_failure, parse_csv};
 use framedoctor_core::record::{self, SessionMeta, SessionRecord, SessionSummary};
@@ -209,6 +209,8 @@ impl Recorder {
             return Err(RecordError::NoFrames);
         }
         let analysis = analyze(&frames, &sampled.samples, self.pid);
+        // Keep the frames the game rendered, so the chart matches the analysis.
+        let frames = rendered_frames(&frames).0;
         let rec = SessionRecord {
             meta: SessionMeta {
                 id: String::new(),

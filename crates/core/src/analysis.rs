@@ -72,6 +72,12 @@ pub struct Summary {
     pub low1_fps: f32,
     pub low01_fps: f32,
     pub p99_ms: f32,
+    /// Frame generation (DLSS/FSR/XeSS) was on: the figures above describe real, rendered
+    /// frames, and `presented_fps` counts every frame shown, generated ones included.
+    #[serde(default)]
+    pub frame_generation: bool,
+    #[serde(default)]
+    pub presented_fps: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +101,13 @@ const CPU_MIN: f32 = 15.0;
 const IO_MIN: f64 = 5.0 * 1024.0 * 1024.0;
 const GPU_MIN: f32 = 10.0;
 const HARD_FAULTS_MIN: f32 = 1000.0;
+/// Hard faults only mean memory pressure when RAM is actually short; otherwise they are
+/// mostly memory-mapped files being read (a game streaming its data).
+const LOW_MEMORY_MB: f32 = 2048.0;
+/// A present this much shorter than both neighbours is a generated frame.
+const GENERATED_RATIO: f32 = 0.3;
+/// Share of presents that must look generated before frame generation is assumed.
+const FRAME_GEN_SHARE: f64 = 0.3;
 const OFFENDER_MIN: u32 = 3;
 
 /// The kind of outside cause an exe name points to.
@@ -113,6 +126,34 @@ pub fn category(exe_name: &str) -> CauseKind {
     }
 }
 
+fn is_generated(frames: &[Frame], i: usize) -> bool {
+    let f = frames[i].frame_ms;
+    let short_vs = |j: Option<&Frame>| j.is_some_and(|n| f < GENERATED_RATIO * n.frame_ms);
+    short_vs(frames.get(i + 1)) && (i == 0 || short_vs(frames.get(i - 1)))
+}
+
+/// The frames the game actually rendered. With frame generation on, PresentMon sees a
+/// generated frame presented right after each real one (gaps like 0.5 ms, 16.5 ms, ...);
+/// each generated present is folded into the real frame that follows it. Returns the frames
+/// and whether frame generation was detected. Without it, frames are returned unchanged.
+pub fn rendered_frames(frames: &[Frame]) -> (Vec<Frame>, bool) {
+    let generated = (0..frames.len()).filter(|&i| is_generated(frames, i)).count();
+    if frames.is_empty() || (generated as f64) < FRAME_GEN_SHARE * frames.len() as f64 {
+        return (frames.to_vec(), false);
+    }
+    let mut out = Vec::with_capacity(frames.len() / 2 + 1);
+    let mut carried = 0.0f32;
+    for (i, f) in frames.iter().enumerate() {
+        if is_generated(frames, i) {
+            carried += f.frame_ms;
+        } else {
+            out.push(Frame { t_ms: f.t_ms, frame_ms: f.frame_ms + carried });
+            carried = 0.0;
+        }
+    }
+    (out, true)
+}
+
 fn summarize(frames: &[Frame]) -> Summary {
     let n = frames.len();
     if n == 0 {
@@ -127,13 +168,16 @@ fn summarize(frames: &[Frame]) -> Summary {
         if mean > 0.0 { (1000.0 / mean) as f32 } else { 0.0 }
     };
     let p99_index = ((n - 1) as f64 * 0.01).round() as usize;
+    let avg_fps = if total_ms > 0.0 { (n as f64 / (total_ms / 1000.0)) as f32 } else { 0.0 };
     Summary {
         frames: n,
         duration_s: (total_ms / 1000.0) as f32,
-        avg_fps: if total_ms > 0.0 { (n as f64 / (total_ms / 1000.0)) as f32 } else { 0.0 },
+        avg_fps,
         low1_fps: low(0.01),
         low01_fps: low(0.001),
         p99_ms: sorted[p99_index],
+        frame_generation: false,
+        presented_fps: avg_fps,
     }
 }
 
@@ -257,8 +301,8 @@ fn causes_for(spike: &Spike, samples: &[Sample], procs: &HashMap<u32, Series>, g
         }
         let window = &samples[lo..hi];
         let faults = window.iter().map(|s| s.hard_faults_ps).fold(0.0f32, f32::max);
-        if faults >= HARD_FAULTS_MIN {
-            let avail = window.iter().map(|s| s.avail_mb).fold(f32::INFINITY, f32::min);
+        let avail = window.iter().map(|s| s.avail_mb).fold(f32::INFINITY, f32::min);
+        if faults >= HARD_FAULTS_MIN && avail < LOW_MEMORY_MB {
             causes.push(Cause {
                 kind: CauseKind::MemoryPressure,
                 process: None,
@@ -281,6 +325,20 @@ fn causes_for(spike: &Spike, samples: &[Sample], procs: &HashMap<u32, Series>, g
             score,
         });
     }
+    if causes.is_empty() && lo < hi {
+        // Pages read from disk with plenty of RAM free: almost always the game loading data.
+        let window = &samples[lo..hi];
+        let faults = window.iter().map(|s| s.hard_faults_ps).fold(0.0f32, f32::max);
+        let avail = window.iter().map(|s| s.avail_mb).fold(f32::INFINITY, f32::min);
+        if faults >= HARD_FAULTS_MIN {
+            causes.push(Cause {
+                kind: CauseKind::GameItself,
+                process: procs.get(&game_pid).map(|g| g.name.clone()),
+                evidence: format!("Windows read {faults:.0} pages/s from disk while {avail:.0} MB of RAM was free — usually the game loading data"),
+                score: faults / HARD_FAULTS_MIN,
+            });
+        }
+    }
     if causes.is_empty() {
         causes.push(Cause {
             kind: CauseKind::NoneFound,
@@ -293,9 +351,13 @@ fn causes_for(spike: &Spike, samples: &[Sample], procs: &HashMap<u32, Series>, g
 }
 
 /// Summary, spikes with their likely causes, and processes behind 3 or more spikes.
+/// `frames` are PresentMon's presents; stutter is judged on the frames the game rendered.
 pub fn analyze(frames: &[Frame], samples: &[Sample], game_pid: u32) -> Analysis {
-    let summary = summarize(frames);
-    let mut spikes = find_spikes(frames);
+    let (real, frame_generation) = rendered_frames(frames);
+    let mut summary = summarize(&real);
+    summary.frame_generation = frame_generation;
+    summary.presented_fps = summarize(frames).avg_fps;
+    let mut spikes = find_spikes(&real);
     let procs = series(samples);
     let mut counts: HashMap<String, u32> = HashMap::new();
     for spike in &mut spikes {
@@ -449,8 +511,65 @@ mod tests {
         let mut s = samples(60.0, quiet);
         for x in s.iter_mut().filter(|x| (9_500.0..=10_000.0).contains(&x.t_ms)) {
             x.hard_faults_ps = 2500.0;
+            x.avail_mb = 600.0;
         }
         assert_eq!(analyze(&f, &s, GAME).spikes[0].causes[0].kind, CauseKind::MemoryPressure);
+    }
+
+    #[test]
+    fn hard_faults_with_free_ram_are_the_game_loading() {
+        // Reading memory-mapped game files also counts as hard faults; with plenty of RAM free
+        // that is the game streaming data, not memory pressure.
+        let mut f = steady(60.0, 16.7);
+        put(&mut f, 10_000.0, 80.0);
+        let mut s = samples(60.0, quiet);
+        for x in s.iter_mut().filter(|x| (9_500.0..=10_000.0).contains(&x.t_ms)) {
+            x.hard_faults_ps = 2500.0;
+            x.avail_mb = 17_000.0;
+        }
+        let c = &analyze(&f, &s, GAME).spikes[0].causes[0];
+        assert_eq!(c.kind, CauseKind::GameItself);
+        assert!(c.evidence.contains("free"), "{}", c.evidence);
+    }
+
+    /// Frame generation: a generated frame is presented ~0.5 ms after each real one.
+    fn frame_generated(seconds: f64, real_ms: f32) -> Vec<Frame> {
+        let mut out = Vec::new();
+        let mut t = 0.0;
+        while t < seconds * 1000.0 {
+            for ms in [0.5f32, real_ms - 0.5] {
+                t += f64::from(ms);
+                out.push(Frame { t_ms: t, frame_ms: ms });
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn frame_generation_judges_real_frames() {
+        let mut f = frame_generated(60.0, 17.0);
+        let i = f.iter().position(|x| x.t_ms >= 30_000.0 && x.frame_ms > 10.0).unwrap();
+        f[i].frame_ms = 119.5; // one real hitch: 0.5 + 119.5 ms
+        let a = analyze(&f, &[], GAME);
+        assert!(a.summary.frame_generation);
+        assert!((58.0..60.0).contains(&a.summary.avg_fps), "real fps {}", a.summary.avg_fps);
+        assert!((115.0..119.0).contains(&a.summary.presented_fps), "shown fps {}", a.summary.presented_fps);
+        assert_eq!(a.spikes.len(), 1, "only the real hitch: {:?}", a.spikes);
+        assert!((a.spikes[0].frame_ms - 120.0).abs() < 0.01);
+        let (real, fg) = rendered_frames(&f);
+        assert!(fg);
+        assert!(real.len() * 2 <= f.len() + 2);
+    }
+
+    #[test]
+    fn high_fps_is_not_frame_generation() {
+        let f = steady(10.0, 2.0);
+        let (real, fg) = rendered_frames(&f);
+        assert!(!fg);
+        assert_eq!(real.len(), f.len());
+        let a = analyze(&f, &[], GAME);
+        assert!(!a.summary.frame_generation);
+        assert!((a.summary.avg_fps - a.summary.presented_fps).abs() < 0.01);
     }
 
     #[test]

@@ -157,13 +157,19 @@
           <h2>{record.meta.game}</h2>
           <p class="muted">{formatWhen(record.meta.started_unix)}, {formatDuration(sum.duration_s)}, {sum.frames.toLocaleString()} frames</p>
           <dl class="figures">
-            <div><dt>Average</dt><dd class="figure">{sum.avg_fps.toFixed(1)}<small> fps</small></dd></div>
+            <div><dt>{sum.frame_generation ? "Average, real frames" : "Average"}</dt><dd class="figure">{sum.avg_fps.toFixed(1)}<small> fps</small></dd></div>
+            {#if sum.frame_generation && sum.presented_fps}
+              <div><dt>Shown with frame generation</dt><dd class="figure">{sum.presented_fps.toFixed(1)}<small> fps</small></dd></div>
+            {/if}
             <div><dt>1% low</dt><dd class="figure">{sum.low1_fps.toFixed(1)}<small> fps</small></dd></div>
             <div><dt>0.1% low</dt><dd class="figure">{sum.low01_fps.toFixed(1)}<small> fps</small></dd></div>
             <div><dt>Slowest 1% of frames</dt><dd class="figure">{sum.p99_ms.toFixed(1)}<small> ms or more</small></dd></div>
             <div><dt>Spikes</dt><dd class="figure spikes">{record.analysis.spikes.length}</dd></div>
           </dl>
 
+          {#if sum.frame_generation}
+            <p class="muted small">Frame generation is on: a generated frame is shown between real ones. Stutter is judged on the frames the game actually rendered, which is what you feel.</p>
+          {/if}
           <StutterChart {record} bind:selected />
 
           {#if spike}

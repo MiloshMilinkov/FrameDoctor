@@ -158,6 +158,10 @@ export interface Summary {
   low1_fps: number;
   low01_fps: number;
   p99_ms: number;
+  /** Frame generation was on: the figures above count real frames only. */
+  frame_generation?: boolean;
+  /** Every frame shown, generated ones included. */
+  presented_fps?: number;
 }
 
 export interface Offender {
