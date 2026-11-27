@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use framedoctor_core::apps::{CloseMethod, close_method};
 
-use crate::{display, power, process, registry};
+use crate::{display, elevate, power, process, registry};
 
 #[derive(Default)]
 pub struct WinActions;
@@ -48,7 +48,7 @@ impl SystemActions for WinActions {
                 args: args.clone(),
                 running: !process::pids_for_exe(exe).is_empty(),
             }),
-            Setting::PerfLogUsersMember { .. } => Err(ActionError::Unsupported("Performance Log Users membership".into())),
+            Setting::PerfLogUsersMember { .. } => Ok(Setting::PerfLogUsersMember { member: elevate::is_perflog_member() }),
         }
     }
 
@@ -65,7 +65,14 @@ impl SystemActions for WinActions {
                 Ok(())
             }
             Setting::AppRunning { exe, running: false, .. } => close_app(exe),
-            Setting::PerfLogUsersMember { .. } => Err(ActionError::Unsupported("Performance Log Users membership".into())),
+            Setting::PerfLogUsersMember { member } => {
+                let sid = elevate::current_user_sid().ok_or_else(|| ActionError::Failed("couldn't read your account's SID".into()))?;
+                let op = if *member { "add-perflog-user" } else { "remove-perflog-user" };
+                match elevate::run_self_elevated(op, &sid)? {
+                    0 => Ok(()),
+                    code => Err(ActionError::Failed(format!("the elevated helper failed (code {code})"))),
+                }
+            }
         }
     }
 }

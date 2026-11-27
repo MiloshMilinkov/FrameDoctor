@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod display;
+pub mod elevate;
 pub mod foreground;
 pub mod gpu;
 pub mod libraries;
@@ -11,6 +12,7 @@ pub mod power;
 pub mod probe;
 pub mod process;
 pub mod registry;
+pub mod sampler;
 pub mod storage;
 pub mod wide;
 pub mod wmi;
