@@ -9,9 +9,11 @@
 pub mod apps;
 pub mod changelog;
 pub mod checks;
+pub mod journal;
 pub mod library;
 pub mod model;
 pub mod path;
+pub mod session;
 pub mod setting;
 pub mod store;
 pub mod traits;

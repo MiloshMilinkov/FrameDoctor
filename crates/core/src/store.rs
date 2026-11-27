@@ -52,7 +52,8 @@ pub fn load_json_or_quarantine<T: DeserializeOwned + Default>(path: &Path) -> Lo
     }
 }
 
-fn quarantine(path: &Path) -> Option<PathBuf> {
+/// Moves an unreadable file to `<name>.corrupt` and returns the new path.
+pub fn quarantine(path: &Path) -> Option<PathBuf> {
     let mut target = path.as_os_str().to_owned();
     target.push(".corrupt");
     let target = PathBuf::from(target);
