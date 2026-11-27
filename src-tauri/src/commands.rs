@@ -96,14 +96,21 @@ pub async fn save_settings(app: AppHandle, mut settings: Settings) -> Result<(),
     blocking(move || {
         let state = app.state::<AppState>();
         let old = state.settings.lock().unwrap().clone();
+        // Games seen running are recorded by the app itself; the page's copy may be stale.
+        settings.known_games = old.known_games.clone();
+        state.save_settings(&settings)?;
         if old.autostart != settings.autostart {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let data = settings.autostart.then(|| format!("\"{}\" --tray", exe.display()));
             let title = if settings.autostart { "Start FrameDoctor with Windows" } else { "Don't start FrameDoctor with Windows" };
             let after = Setting::RegString { hive: Hive::CurrentUser, key: RUN_KEY.into(), value: "FrameDoctor".into(), data };
-            state.log.lock().unwrap().apply(&WinActions::new(), Source::App, title, after, unix_now()).map_err(|e| e.to_string())?;
+            if let Err(e) = state.log.lock().unwrap().apply(&WinActions::new(), Source::App, title, after, unix_now()) {
+                settings.autostart = old.autostart;
+                let _ = state.save_settings(&settings);
+                *state.settings.lock().unwrap() = settings;
+                return Err(e.to_string());
+            }
         }
-        state.save_settings(&settings)?;
         let paths_changed = old.user_paths != settings.user_paths;
         let mode_changed = old.session_mode != settings.session_mode;
         *state.settings.lock().unwrap() = settings;

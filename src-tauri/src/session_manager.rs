@@ -137,6 +137,11 @@ fn start_session(app: &AppHandle, pid: u32, start_time: u64, game: GameRef) {
         session::profile_for(&s, &game)
     };
     let Some(profile) = profile else { return };
+    // One start at a time: a second focus event waits here, then sees the session and stops.
+    let _starting = state.starting.lock().unwrap();
+    if state.session.lock().unwrap().is_some() {
+        return;
+    }
     let (active, schemes) = power::schemes().unwrap_or_default();
     let running = process::running_apps();
     let plan = session::plan(&profile, &game, &active, &schemes, &running);
@@ -217,13 +222,27 @@ fn wait_for_game_end(app: &AppHandle, mut pid: u32, game: GameRef) {
         }
         match same_game_process(&game, pid) {
             Some(next) => {
+                let previous = pid;
                 pid = next;
-                let mut session = state.session.lock().unwrap();
-                if let Some(s) = session.as_mut() {
-                    s.pid = next;
-                    s.journal.game.pid = next;
-                    s.journal.game.start_time = process::start_time(next).unwrap_or(0);
-                    let _ = s.journal.save();
+                {
+                    let mut session = state.session.lock().unwrap();
+                    if let Some(s) = session.as_mut() {
+                        s.pid = next;
+                        s.journal.game.pid = next;
+                        s.journal.game.start_time = process::start_time(next).unwrap_or(0);
+                        let _ = s.journal.save();
+                    }
+                }
+                // A recording that started on the launcher follows the game it handed off to.
+                let old_recording = {
+                    let mut rec = state.recording.lock().unwrap();
+                    if rec.as_ref().is_some_and(|r| r.pid() == previous) { rec.take() } else { None }
+                };
+                if let Some(r) = old_recording {
+                    let _ = r.stop();
+                    if let Err(e) = start_recording(app, next, &game, false) {
+                        state.notice(format!("Couldn't keep recording {} after its launcher: {e}", game.name));
+                    }
                 }
             }
             None => break,

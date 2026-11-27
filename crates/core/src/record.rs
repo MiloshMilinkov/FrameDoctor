@@ -130,11 +130,15 @@ pub fn load(dir: &Path, id: &str) -> io::Result<SessionRecord> {
     serde_json::from_slice(&bytes).map_err(io::Error::other)
 }
 
-/// Deletes all but the `keep` newest sessions.
+/// Deletes all but the `keep` newest sessions, and any session file without a summary.
 pub fn prune(dir: &Path, keep: usize) {
-    for s in list(dir).into_iter().skip(keep) {
-        let _ = fs::remove_file(dir.join(format!("{}.json", s.id)));
-        let _ = fs::remove_file(dir.join(format!("{}.summary.json", s.id)));
+    let kept: Vec<String> = list(dir).into_iter().take(keep).map(|s| s.id).collect();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(id) = name.strip_suffix(".summary.json").or_else(|| name.strip_suffix(".json")) else { continue };
+        if valid_id(id) && !kept.iter().any(|k| k == id) {
+            let _ = fs::remove_file(e.path());
+        }
     }
 }
 
@@ -199,6 +203,16 @@ mod tests {
         assert_eq!(list[0].started_unix, 1_795_000_000 + 22 * 60, "newest first");
         assert!(list.iter().all(|s| s.started_unix >= 1_795_000_000 + 3 * 60));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 40, "full + summary files");
+    }
+
+    #[test]
+    fn prune_removes_orphan_full_files() {
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), record(1_795_000_000, "g")).unwrap();
+        std::fs::write(dir.path().join("2020-01-01-000000-orphan.json"), b"{}").unwrap();
+        prune(dir.path(), 20);
+        assert!(!dir.path().join("2020-01-01-000000-orphan.json").exists());
+        assert_eq!(list(dir.path()).len(), 1);
     }
 
     #[test]

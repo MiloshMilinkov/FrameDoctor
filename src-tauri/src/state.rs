@@ -39,6 +39,8 @@ pub struct AppState {
     pub seen: Mutex<HashMap<(u32, u64), Option<GameRef>>>,
     /// The most recent game that took the foreground (for "Record the running game").
     pub last_game: Mutex<Option<GameRef>>,
+    /// Held while a session is being started, so two focus events can't start two.
+    pub starting: Mutex<()>,
 }
 
 impl AppState {
@@ -64,6 +66,7 @@ impl AppState {
             watcher: Mutex::new(None),
             libraries: Mutex::new(None),
             seen: Mutex::new(HashMap::new()),
+            starting: Mutex::new(()),
             last_game: Mutex::new(None),
         }
     }

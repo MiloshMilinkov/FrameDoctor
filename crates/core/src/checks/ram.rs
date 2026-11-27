@@ -115,6 +115,11 @@ pub fn check(modules: &[MemoryModule]) -> Vec<CheckResult> {
         .collect::<Option<Vec<_>>>()
         .and_then(|v| v.into_iter().min());
 
+    // Some firmware reports ConfiguredClockSpeed in MHz (half the MT/s rate).
+    let configured = match (configured, rated) {
+        (Some(c), Some(r)) if f64::from(c * 2).max(f64::from(r)) / f64::from(c * 2).min(f64::from(r)) < 1.05 => Some(c * 2),
+        _ => configured,
+    };
     let mut out = Vec::new();
     let main = match (configured, rated) {
         (Some(c), Some(r)) if f64::from(c) < f64::from(r) * 0.95 => {
@@ -224,6 +229,12 @@ mod tests {
         let slow = module("F4-3200C16D-16GVKC", Some(2133), Some(3200), 26);
         // Rated 3600 and 3200; the pair can only run at 3200, which it does.
         assert_eq!(check(&[fast, slow])[0].status, Status::Ok);
+    }
+
+    #[test]
+    fn mhz_reporting_firmware_is_not_a_warning() {
+        let m = module("F4-3200C16D-16GVKC", Some(3200), Some(1600), 26);
+        assert_eq!(check(&[m.clone(), m])[0].status, Status::Ok);
     }
 
     #[test]

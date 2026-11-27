@@ -471,4 +471,20 @@ Findings recorded while measuring:
 
 ## Review
 
-(filled in during Task 21)
+**Executed inline** (superpowers executing-plans), TDD per task, ledger kept outside the repo.
+
+**Simplify pass** (4 parallel reviewers: reuse, simplification, efficiency, altitude). Fixed: one `unix_now`, one own-tool rule, generic median, `ChangeLog::get`; `record::save` returns its summary (with PCIe readings, so Health Check no longer loads whole sessions); `exe_path` without a 64 KB allocation per call; set lookups in the sampler and `running_apps`; focus changes resolve libraries off the hook thread; removed duplicated recording state; user paths stored long-form once; PCIe-under-load worded only by core; the chart resizes its canvas only on size changes and redraws once per frame; PresentMon output decoded as UTF-16 with the helper's notes in their own file; removed the redundant `record` example. Skipped: removing the env-gated recorder trace (documented diagnostic), dropping the sampler's `alive()` check (guards reused pids), off-screen grid pre-render, sharing one handle for start time + exe path.
+
+**Code review** (`code-review`, medium). 8 findings, all fixed:
+- important: two focus events could start two sessions and the loser deleted the shared `journal.json` → a start lock serialises session starts.
+- important: auto-recording stayed on a launcher's pid after it handed off to the game → the recording follows the handoff.
+- important: a Session-page save overwrote `known_games` the app had added meanwhile → the app keeps that field.
+- important: firmware reporting `ConfiguredClockSpeed` in MHz would give a false "XMP off" → half-rate values count as the same speed (test `mhz_reporting_firmware_is_not_a_warning`).
+- nit: autostart's Run key was written before settings were saved → save first, roll back on registry failure.
+- nit: session files without a summary were never pruned (test `prune_removes_orphan_full_files`).
+- nit: the Session page loaded twice on open.
+- nit: copyright headers in `index.html` and `Cargo.toml` (project rule: three entry files only).
+
+**Results after fixes:** `npm run test:all` → Vitest 5/5, core 111 passed (1 ignored timing test, passes in release), winsys 18 passed (11 hardware tests ignored by default; all passed when run on this PC). `npm run typecheck` 0 errors 0 warnings; `cargo clippy --workspace --all-targets -D warnings` clean. Final installer 1.67 MiB; idle 120 s on the final build 0.0000 % CPU, 3.2 MB private.
+
+**Not verified here:** clicking through the real app window (no desktop automation in this session; the UI was checked in a browser with real-data fixtures), a real game recording, the Performance Log Users route (needs a sign-out), Windows 10 and hybrid-GPU laptops (fakes only), CI on GitHub (repo not pushed).

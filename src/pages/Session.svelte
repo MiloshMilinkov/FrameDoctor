@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { api, message } from "../lib/api";
   import { formatWhen, live, refreshLive } from "../lib/live.svelte";
   import type { AppChoice, Game, Settings } from "../lib/types";
@@ -91,8 +90,6 @@
     void live.settingsTick;
     load();
   });
-
-  onMount(load);
 </script>
 
 <section>
