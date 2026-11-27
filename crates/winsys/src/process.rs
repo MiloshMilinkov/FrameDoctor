@@ -1,9 +1,23 @@
 //! Process queries through documented Win32 APIs. Limited-information handles only,
 //! so nothing here can touch another process's memory.
 
+use std::io;
 use std::mem::size_of;
+use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+use framedoctor_core::path::norm;
+use framedoctor_core::session::RunningApp;
+use windows::Win32::Foundation::{
+    CloseHandle, FILETIME, HANDLE, HWND, LPARAM, STILL_ACTIVE, TRUE, WPARAM,
+};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, INFINITE, PROCESS_NAME_WIN32, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
+    WaitForSingleObject,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+};
+use windows::core::{BOOL, PWSTR};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -133,9 +147,121 @@ pub fn private_bytes(pid: u32) -> Option<u64> {
     Some(counters.PrivateUsage as u64)
 }
 
+/// Full exe path of a process (works for most processes with a limited handle).
+pub fn exe_path(pid: u32) -> Option<PathBuf> {
+    let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+    let mut buf = vec![0u16; 32_768];
+    let mut len = buf.len() as u32;
+    // SAFETY: buffer and length match.
+    unsafe { QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }.ok()?;
+    Some(PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+}
+
+/// Creation time (100 ns units) — together with the pid it identifies one process.
+pub fn start_time(pid: u32) -> Option<u64> {
+    times(pid).map(|(created, _)| created)
+}
+
+/// True when the process `pid` exists, has not exited, and started at `start_time`.
+pub fn is_running(pid: u32, start_time: u64) -> bool {
+    let Some(h) = open(pid, PROCESS_QUERY_LIMITED_INFORMATION) else { return false };
+    let mut code = 0u32;
+    // SAFETY: valid handle and out-pointer.
+    let alive = unsafe { GetExitCodeProcess(h.0, &mut code) }.is_ok() && code == STILL_ACTIVE.0 as u32;
+    alive && self::start_time(pid) == Some(start_time)
+}
+
+/// Pids of every process whose exe path equals `exe` (normalised).
+pub fn pids_for_exe(exe: &Path) -> Vec<u32> {
+    let want = norm(exe);
+    let name = exe.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    snapshot()
+        .into_iter()
+        .filter(|p| p.name.eq_ignore_ascii_case(&name))
+        .filter(|p| exe_path(p.pid).is_some_and(|e| norm(&e) == want))
+        .map(|p| p.pid)
+        .collect()
+}
+
+unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: lparam is the &mut Vec passed by top_level_windows for the duration of EnumWindows.
+    let out = unsafe { &mut *(lparam.0 as *mut Vec<(HWND, u32)>) };
+    // SAFETY: plain window queries on a handle Windows gave us.
+    unsafe {
+        let owner = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
+        if IsWindowVisible(hwnd).as_bool() && owner.is_invalid() {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            out.push((hwnd, pid));
+        }
+    }
+    TRUE
+}
+
+/// Visible, unowned top-level windows with their process ids.
+pub fn top_level_windows() -> Vec<(HWND, u32)> {
+    let mut out: Vec<(HWND, u32)> = Vec::new();
+    // SAFETY: the callback only runs during this call and writes into `out`.
+    unsafe {
+        let _ = EnumWindows(Some(collect_window), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+
+/// Running processes with an exe path, marking those that own a visible window.
+pub fn running_apps() -> Vec<RunningApp> {
+    let windows: Vec<u32> = top_level_windows().into_iter().map(|(_, pid)| pid).collect();
+    snapshot()
+        .into_iter()
+        .filter(|p| p.pid > 4)
+        .filter_map(|p| {
+            let exe = exe_path(p.pid)?;
+            Some(RunningApp { pid: p.pid, exe, exe_name: p.name, has_windows: windows.contains(&p.pid) })
+        })
+        .collect()
+}
+
+/// Posts WM_CLOSE to every visible top-level window of `pid`. Returns how many were asked.
+pub fn close_windows(pid: u32) -> usize {
+    let mut n = 0;
+    for (hwnd, owner) in top_level_windows() {
+        if owner == pid {
+            // SAFETY: posting a message to a window handle; failure is harmless.
+            if unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok() {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Blocks until the process exits (zero CPU while waiting). Errors if it can't be opened.
+pub fn wait_exit(pid: u32) -> io::Result<()> {
+    let h = open(pid, PROCESS_SYNCHRONIZE).ok_or_else(|| io::Error::other(format!("can't wait on process {pid}")))?;
+    // SAFETY: valid handle.
+    unsafe { WaitForSingleObject(h.0, INFINITE) };
+    Ok(())
+}
+
+/// Starts `exe` as the current user, without waiting for it.
+pub fn launch(exe: &Path, args: &[String]) -> io::Result<()> {
+    std::process::Command::new(exe).args(args).spawn().map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_process_identity() {
+        let me = std::process::id();
+        let exe = exe_path(me).unwrap();
+        assert!(exe.is_absolute());
+        let started = start_time(me).unwrap();
+        assert!(is_running(me, started));
+        assert!(!is_running(me, started + 1));
+        assert!(pids_for_exe(&exe).contains(&me));
+    }
 
     #[test]
     fn descendants_walks_the_tree() {

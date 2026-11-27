@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod display;
+pub mod foreground;
 pub mod gpu;
 pub mod libraries;
 pub mod paths;

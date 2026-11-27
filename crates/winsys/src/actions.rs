@@ -3,7 +3,12 @@
 use framedoctor_core::setting::Setting;
 use framedoctor_core::traits::{ActionError, SystemActions};
 
-use crate::{display, power, registry};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use framedoctor_core::apps::{CloseMethod, close_method};
+
+use crate::{display, power, process, registry};
 
 #[derive(Default)]
 pub struct WinActions;
@@ -38,7 +43,11 @@ impl SystemActions for WinActions {
                 data: registry::get_string(*hive, key, value).map_err(probe_err)?,
             }),
             Setting::PowerScheme { .. } => Ok(Setting::PowerScheme { guid: power::active().map_err(probe_err)? }),
-            Setting::AppRunning { .. } => Err(ActionError::Unsupported("closing and reopening apps".into())),
+            Setting::AppRunning { exe, args, .. } => Ok(Setting::AppRunning {
+                exe: exe.clone(),
+                args: args.clone(),
+                running: !process::pids_for_exe(exe).is_empty(),
+            }),
             Setting::PerfLogUsersMember { .. } => Err(ActionError::Unsupported("Performance Log Users membership".into())),
         }
     }
@@ -49,10 +58,53 @@ impl SystemActions for WinActions {
             Setting::RegDword { hive, key, value, data } => registry::set_dword(*hive, key, value, *data),
             Setting::RegString { hive, key, value, data } => registry::set_string(*hive, key, value, data.as_deref()),
             Setting::PowerScheme { guid } => power::set_active(guid),
-            Setting::AppRunning { .. } => Err(ActionError::Unsupported("closing and reopening apps".into())),
+            Setting::AppRunning { exe, args, running: true } => {
+                if process::pids_for_exe(exe).is_empty() {
+                    process::launch(exe, args).map_err(|e| ActionError::Failed(format!("couldn't start {}: {e}", exe.display())))?;
+                }
+                Ok(())
+            }
+            Setting::AppRunning { exe, running: false, .. } => close_app(exe),
             Setting::PerfLogUsersMember { .. } => Err(ActionError::Unsupported("Performance Log Users membership".into())),
         }
     }
+}
+
+const CLOSE_WAIT: Duration = Duration::from_secs(10);
+const CLOSE_POLL: Duration = Duration::from_millis(250);
+
+/// Closes an app politely and waits up to 10 s. Never kills: an app that stays open is
+/// reported as a failure and left running.
+fn close_app(exe: &Path) -> Result<(), ActionError> {
+    let pids = process::pids_for_exe(exe);
+    if pids.is_empty() {
+        return Ok(());
+    }
+    let name = exe.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let windows: Vec<u32> = process::top_level_windows().into_iter().map(|(_, pid)| pid).collect();
+    let has_windows = pids.iter().any(|p| windows.contains(p));
+    match close_method(&name, has_windows) {
+        CloseMethod::Windows => {
+            for pid in &pids {
+                process::close_windows(*pid);
+            }
+        }
+        CloseMethod::Command { args } => {
+            let status = std::process::Command::new(exe).args(&args).status();
+            if let Err(e) = status {
+                return Err(ActionError::Failed(format!("couldn't ask {name} to close: {e}")));
+            }
+        }
+        CloseMethod::Unsupported => return Err(ActionError::Unsupported(format!("{name} has no window and no safe way to close it"))),
+    }
+    let deadline = Instant::now() + CLOSE_WAIT;
+    while Instant::now() < deadline {
+        if process::pids_for_exe(exe).is_empty() {
+            return Ok(());
+        }
+        std::thread::sleep(CLOSE_POLL);
+    }
+    Err(ActionError::Failed(format!("{name} is still running (it may be asking to save something); it was left open")))
 }
 
 #[cfg(test)]
@@ -70,6 +122,24 @@ mod tests {
         let off = Setting::RegDword { hive: Hive::CurrentUser, key: r"Software\FrameDoctorTest".into(), value: "act".into(), data: None };
         a.write(&off).unwrap();
         assert_eq!(a.read(&on).unwrap(), off);
+    }
+
+    #[test]
+    #[ignore = "launches and closes Character Map"]
+    fn closes_and_reopens_an_app_politely() {
+        let a = WinActions::new();
+        let exe = std::path::PathBuf::from(r"C:\Windows\System32\charmap.exe");
+        let open = Setting::AppRunning { exe: exe.clone(), args: vec![], running: true };
+        let closed = Setting::AppRunning { exe: exe.clone(), args: vec![], running: false };
+        a.write(&open).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(a.read(&closed).unwrap(), open);
+        a.write(&closed).unwrap();
+        assert_eq!(a.read(&open).unwrap(), closed);
+        a.write(&open).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(a.read(&closed).unwrap(), open, "reopened");
+        a.write(&closed).unwrap();
     }
 
     #[test]
