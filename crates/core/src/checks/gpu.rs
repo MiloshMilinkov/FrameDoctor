@@ -102,6 +102,29 @@ pub fn pcie(links: &[PcieLink]) -> Vec<CheckResult> {
         .collect()
 }
 
+/// Check 5 (load part): link speed read while a recorded game ran. Below the GPU's maximum
+/// generation is Info, because the motherboard or CPU often caps it and the cost is small.
+pub fn pcie_under_load(links: &[PcieLink]) -> Vec<CheckResult> {
+    let why = "Under load a GPU should run its PCIe link at the highest generation both it and the motherboard support. One generation lower rarely costs more than a few percent.";
+    links
+        .iter()
+        .filter(|l| l.max_width > 4)
+        .map(|l| {
+            let id = format!("pcie_load:{}", l.gpu);
+            let title = format!("PCIe speed under load — {}", l.gpu);
+            let evidence = format!("During the recording: PCIe gen {} x{} (the GPU supports gen {} x{})", l.current_gen, l.current_width, l.max_gen, l.max_width);
+            if l.current_gen < l.max_gen {
+                CheckResult::new(id, title, Status::Info, format!("While the game ran, the GPU linked at PCIe gen {} instead of gen {}.", l.current_gen, l.max_gen))
+                    .why(why)
+                    .evidence(evidence)
+                    .steps(format!("Many motherboards and CPUs only support PCIe gen {}, and then nothing is wrong. If yours supports gen {}, check the BIOS PCIe slot setting (Auto or Gen{}) and that the card is in the CPU-connected top slot.", l.current_gen, l.max_gen, l.max_gen))
+            } else {
+                CheckResult::new(id, title, Status::Ok, format!("While the game ran, the GPU linked at its full PCIe gen {}.", l.max_gen)).why(why).evidence(evidence)
+            }
+        })
+        .collect()
+}
+
 /// Check 6: Resizable BAR on the first discrete GPU.
 pub fn rebar(adapters: &[GpuAdapter]) -> CheckResult {
     let (id, title) = ("rebar", "Resizable BAR");
@@ -246,6 +269,16 @@ mod tests {
         assert_eq!(pcie(&[link(16, 16, 4, 4)])[0].status, Status::Ok);
         assert!(pcie(&[link(4, 4, 3, 3)]).is_empty(), "eGPU / x4 links are skipped");
         assert_eq!(pcie(&[link(16, 16, 1, 4)])[0].status, Status::Ok, "idle link speed is not judged");
+    }
+
+    #[test]
+    fn pcie_under_load_is_info_when_below_max_gen() {
+        let link = |cg, mg, mw| PcieLink { gpu: "RTX".into(), current_width: 16, max_width: mw, current_gen: cg, max_gen: mg };
+        let below = &pcie_under_load(&[link(4, 5, 16)])[0];
+        assert_eq!(below.status, Status::Info);
+        assert!(below.summary.contains("gen 4") && below.summary.contains("gen 5"), "{}", below.summary);
+        assert_eq!(pcie_under_load(&[link(5, 5, 16)])[0].status, Status::Ok);
+        assert!(pcie_under_load(&[link(1, 3, 4)]).is_empty());
     }
 
     #[test]

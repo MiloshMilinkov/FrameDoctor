@@ -166,6 +166,10 @@ pub fn handle_elevated_args(args: &[String]) -> Option<i32> {
     if args.get(1).map(String::as_str) != Some("--elevated") {
         return None;
     }
+    if args.get(2).map(String::as_str) == Some("presentmon") {
+        let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
+        return Some(crate::presentmon::elevated_helper(arg(3), arg(4), arg(5)) as i32);
+    }
     let sid = args.get(3).map(String::as_str).unwrap_or("");
     let valid_sid = sid.starts_with("S-1-") && sid.chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'S');
     let code = match (args.get(2).map(String::as_str), valid_sid) {

@@ -15,6 +15,7 @@ pub mod library;
 pub mod model;
 pub mod path;
 pub mod presentmon;
+pub mod record;
 pub mod session;
 pub mod setting;
 pub mod store;

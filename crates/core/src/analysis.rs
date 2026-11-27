@@ -111,6 +111,12 @@ pub fn category(exe_name: &str) -> CauseKind {
     }
 }
 
+/// FrameDoctor and its PresentMon sidecar: their own work while recording is never a cause.
+fn is_own_tool(exe_name: &str) -> bool {
+    let n = exe_name.to_lowercase();
+    n.starts_with("presentmon") || n == "framedoctor.exe"
+}
+
 fn summarize(frames: &[Frame]) -> Summary {
     let n = frames.len();
     if n == 0 {
@@ -251,7 +257,7 @@ fn causes_for(spike: &Spike, samples: &[Sample], procs: &HashMap<u32, Series>, g
     let hi = samples.partition_point(|s| s.t_ms <= spike.t_ms + CAUSE_AFTER_MS);
     let mut causes = Vec::new();
     if lo < hi {
-        for s in procs.iter().filter(|(pid, _)| **pid != game_pid).map(|(_, s)| s) {
+        for s in procs.iter().filter(|(pid, s)| **pid != game_pid && !is_own_tool(&s.name)).map(|(_, s)| s) {
             if let Some((score, cpu, io, gpu)) = score(s, lo, hi, true) {
                 let gpu_text = if gpu >= 1.0 { format!(", {gpu:.0} % GPU") } else { String::new() };
                 causes.push(Cause {
@@ -503,6 +509,21 @@ mod tests {
         });
         let a = analyze(&f, &s, GAME);
         assert_eq!(a.offenders, vec![Offender { name: "OneDrive.exe".into(), spikes: 3 }]);
+    }
+
+    #[test]
+    fn own_tools_are_never_a_cause() {
+        let mut f = steady(60.0, 16.7);
+        put(&mut f, 10_000.0, 80.0);
+        let s = samples(60.0, |t| {
+            let mut v = quiet(t);
+            if (9_500.0..=10_000.0).contains(&t) {
+                v.push(proc_(11, "presentmon-x86_64-pc-windows-msvc.exe", 40.0, 0.0, 0.0));
+                v.push(proc_(12, "FrameDoctor.exe", 40.0, 0.0, 0.0));
+            }
+            v
+        });
+        assert_eq!(analyze(&f, &s, GAME).spikes[0].causes[0].kind, CauseKind::NoneFound);
     }
 
     #[test]

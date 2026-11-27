@@ -1,0 +1,209 @@
+//! Recorded sessions on disk: `<id>.json` (everything) plus `<id>.summary.json` (for the list).
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::analysis::{Analysis, Frame, Sample};
+use crate::model::PcieLink;
+use crate::store::save_json;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionMeta {
+    pub id: String,
+    pub game: String,
+    pub exe: PathBuf,
+    pub started_unix: i64,
+    pub duration_s: f32,
+    /// Adapter the game used most for 3D.
+    pub game_luid: Option<u64>,
+    /// PCIe links read during the recording (under load).
+    pub pcie: Vec<PcieLink>,
+    /// Recorded with an admin prompt rather than group membership.
+    pub elevated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionRecord {
+    pub meta: SessionMeta,
+    pub frames: Vec<Frame>,
+    pub samples: Vec<Sample>,
+    pub analysis: Analysis,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSummary {
+    pub id: String,
+    pub game: String,
+    pub started_unix: i64,
+    pub duration_s: f32,
+    pub avg_fps: f32,
+    pub low1_fps: f32,
+    pub spikes: usize,
+}
+
+fn slug(game: &str) -> String {
+    let mut out = String::new();
+    for c in game.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let s: String = out.trim_matches('-').chars().take(40).collect();
+    if s.is_empty() { "game".into() } else { s.trim_end_matches('-').to_string() }
+}
+
+/// `yyyy-mm-dd-hhmmss-<game-slug>` in UTC.
+pub fn session_id(started_unix: i64, game: &str) -> String {
+    let days = started_unix.div_euclid(86_400);
+    let secs = started_unix.rem_euclid(86_400);
+    // civil_from_days (Howard Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}-{:02}{:02}{:02}-{}", secs / 3600, secs % 3600 / 60, secs % 60, slug(game))
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// Saves the record (and its summary), filling in `meta.id`. Returns the full file's path.
+pub fn save(dir: &Path, r: &SessionRecord) -> io::Result<PathBuf> {
+    let mut r = r.clone();
+    let mut id = session_id(r.meta.started_unix, &r.meta.game);
+    let mut n = 2;
+    while dir.join(format!("{id}.json")).exists() {
+        id = format!("{}-{n}", session_id(r.meta.started_unix, &r.meta.game));
+        n += 1;
+    }
+    r.meta.id = id.clone();
+    let summary = SessionSummary {
+        id: id.clone(),
+        game: r.meta.game.clone(),
+        started_unix: r.meta.started_unix,
+        duration_s: r.meta.duration_s,
+        avg_fps: r.analysis.summary.avg_fps,
+        low1_fps: r.analysis.summary.low1_fps,
+        spikes: r.analysis.spikes.len(),
+    };
+    let full = dir.join(format!("{id}.json"));
+    let bytes = serde_json::to_vec(&r).map_err(io::Error::other)?;
+    crate::store::write_atomic(&full, &bytes)?;
+    save_json(&dir.join(format!("{id}.summary.json")), &summary)?;
+    Ok(full)
+}
+
+/// Every readable session summary, newest first.
+pub fn list(dir: &Path) -> Vec<SessionSummary> {
+    let mut out: Vec<SessionSummary> = fs::read_dir(dir)
+        .map(|it| {
+            it.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.to_string_lossy().ends_with(".summary.json"))
+                .filter_map(|p| fs::read(p).ok())
+                .filter_map(|b| serde_json::from_slice(&b).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.started_unix.cmp(&a.started_unix).then_with(|| b.id.cmp(&a.id)));
+    out
+}
+
+pub fn load(dir: &Path, id: &str) -> io::Result<SessionRecord> {
+    if !valid_id(id) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid session id"));
+    }
+    let bytes = fs::read(dir.join(format!("{id}.json")))?;
+    serde_json::from_slice(&bytes).map_err(io::Error::other)
+}
+
+/// Deletes all but the `keep` newest sessions.
+pub fn prune(dir: &Path, keep: usize) {
+    for s in list(dir).into_iter().skip(keep) {
+        let _ = fs::remove_file(dir.join(format!("{}.json", s.id)));
+        let _ = fs::remove_file(dir.join(format!("{}.summary.json", s.id)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::{Analysis, Frame, Summary};
+    use std::path::PathBuf;
+
+    fn record(started_unix: i64, game: &str) -> SessionRecord {
+        SessionRecord {
+            meta: SessionMeta {
+                id: String::new(),
+                game: game.into(),
+                exe: PathBuf::from(r"C:\Games\x.exe"),
+                started_unix,
+                duration_s: 30.0,
+                game_luid: Some(7),
+                pcie: vec![],
+                elevated: true,
+            },
+            frames: vec![Frame { t_ms: 0.0, frame_ms: 16.7 }, Frame { t_ms: 16.7, frame_ms: 16.7 }],
+            samples: vec![],
+            analysis: Analysis {
+                summary: Summary { frames: 2, duration_s: 0.03, avg_fps: 60.0, low1_fps: 59.0, low01_fps: 59.0, p99_ms: 16.7 },
+                spikes: vec![],
+                offenders: vec![],
+            },
+        }
+    }
+
+    #[test]
+    fn ids_are_dated_slugs() {
+        assert_eq!(session_id(1_795_795_140, "Ghost Recon® Wildlands!"), "2026-11-27-155900-ghost-recon-wildlands");
+        assert_eq!(session_id(0, "   "), "1970-01-01-000000-game");
+    }
+
+    #[test]
+    fn save_list_load_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = save(dir.path(), &record(1_795_795_140, "Wildlands")).unwrap();
+        assert!(path.exists());
+        let list = list(dir.path());
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].game, "Wildlands");
+        assert_eq!(list[0].avg_fps, 60.0);
+        let loaded = load(dir.path(), &list[0].id).unwrap();
+        assert_eq!(loaded.meta.id, list[0].id);
+        assert_eq!(loaded.frames.len(), 2);
+        assert!(load(dir.path(), "../../etc/passwd").is_err(), "ids can't escape the folder");
+    }
+
+    #[test]
+    fn prune_keeps_20_newest() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..23 {
+            save(dir.path(), &record(1_795_000_000 + i * 60, "g")).unwrap();
+        }
+        prune(dir.path(), 20);
+        let list = list(dir.path());
+        assert_eq!(list.len(), 20);
+        assert_eq!(list[0].started_unix, 1_795_000_000 + 22 * 60, "newest first");
+        assert!(list.iter().all(|s| s.started_unix >= 1_795_000_000 + 3 * 60));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 40, "full + summary files");
+    }
+
+    #[test]
+    fn list_skips_corrupt_file() {
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &record(1_795_795_140, "ok")).unwrap();
+        std::fs::write(dir.path().join("2026-01-01-000000-bad.summary.json"), b"{nope").unwrap();
+        assert_eq!(list(dir.path()).len(), 1);
+    }
+}

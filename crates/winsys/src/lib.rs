@@ -13,6 +13,7 @@ pub mod presentmon;
 pub mod probe;
 pub mod process;
 pub mod qpc;
+pub mod recorder;
 pub mod registry;
 pub mod sampler;
 pub mod storage;
