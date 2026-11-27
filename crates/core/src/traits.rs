@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::model::{DisplayInfo, Hive, MemoryModule, PowerScheme, Ymd};
+use crate::model::{DisplayInfo, GpuAdapter, Hive, MemoryModule, PcieLink, PowerScheme, Ymd};
 use crate::setting::Setting;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +57,12 @@ pub trait SystemProbe {
     fn reg_string(&self, hive: Hive, key: &str, value: &str) -> Result<Option<String>, ProbeError>;
     /// RAM modules from WMI `Win32_PhysicalMemory`.
     fn memory_modules(&self) -> Result<Vec<MemoryModule>, ProbeError>;
+    /// GPU adapters (DXGI + D3D12 + WMI driver details).
+    fn gpus(&self) -> Result<Vec<GpuAdapter>, ProbeError>;
+    /// PCIe links of display-class PCI devices.
+    fn pcie_links(&self) -> Result<Vec<PcieLink>, ProbeError>;
+    /// Every REG_SZ value under a key, as (name, data).
+    fn reg_string_values(&self, hive: Hive, key: &str) -> Result<Vec<(String, String)>, ProbeError>;
     /// Today's local date.
     fn today(&self) -> Ymd;
 }

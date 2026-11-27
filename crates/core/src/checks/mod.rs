@@ -1,6 +1,7 @@
 //! Health Check: each check turns probe data into results with a fix or steps.
 
 pub mod display;
+pub mod gpu;
 pub mod power;
 pub mod ram;
 pub mod registry;
@@ -101,7 +102,7 @@ fn one(id: &str, title: &str, r: Result<CheckResult, ProbeError>) -> CheckResult
 }
 
 /// Runs every check. A failed query becomes one `Error` result; the rest still run.
-pub fn run_all(p: &dyn SystemProbe, _known: &[KnownGame], _user_paths: &[PathBuf]) -> Vec<CheckResult> {
+pub fn run_all(p: &dyn SystemProbe, known: &[KnownGame], _user_paths: &[PathBuf]) -> Vec<CheckResult> {
     let mut out = Vec::new();
     out.extend(many("refresh_rate", "Refresh rate", p.displays().map(|d| display::check(&d))));
     out.extend(many("ram_speed", "RAM speed", p.memory_modules().map(|m| ram::check(&m))));
@@ -118,6 +119,22 @@ pub fn run_all(p: &dyn SystemProbe, _known: &[KnownGame], _user_paths: &[PathBuf
     out.push(one("hags", "Hardware-accelerated GPU scheduling", p.reg_dword(Hive::LocalMachine, HAGS_KEY, "HwSchMode").map(registry::hags)));
     out.push(one("vrr", "Variable refresh rate (G-Sync / FreeSync)", p.reg_string(Hive::CurrentUser, DX_PREFS_KEY, DX_GLOBAL_VALUE).map(registry::vrr)));
     out.push(registry::dnd());
+    match p.gpus() {
+        Ok(gpus) => {
+            let games: Vec<(KnownGame, Option<String>)> = known
+                .iter()
+                .map(|g| {
+                    let v = p.reg_string(Hive::CurrentUser, DX_PREFS_KEY, &g.exe.to_string_lossy()).ok().flatten();
+                    (g.clone(), v)
+                })
+                .collect();
+            out.extend(gpu::gpu_pref_checks(&gpus, &games));
+            out.push(gpu::rebar(&gpus));
+            out.extend(gpu::driver_age(&gpus, p.today()));
+        }
+        Err(e) => out.push(CheckResult::error("gpu", "Graphics card", &e)),
+    }
+    out.extend(many("pcie", "PCIe link", p.pcie_links().map(|l| gpu::pcie(&l))));
     out
 }
 
@@ -138,6 +155,35 @@ mod tests {
         assert!(results.iter().any(|r| r.id == "power_plan"));
         assert!(results.iter().any(|r| r.id == "game_mode"));
         assert!(results.iter().any(|r| r.id == "ram_speed"));
+    }
+
+    #[test]
+    fn run_all_includes_gpu_checks() {
+        use crate::model::{GpuAdapter, PcieLink};
+        let gpu = |name: &str, vendor, vram: u64, uma| GpuAdapter {
+            name: name.into(),
+            vendor_id: vendor,
+            luid: 1,
+            dedicated_vram: vram,
+            uma: Some(uma),
+            upload_heap: Some(true),
+            driver_version: None,
+            driver_date: None,
+        };
+        let exe = r"E:\Games\Foo\foo.exe";
+        let p = FakeProbe {
+            gpus: vec![gpu("iGPU", 0x8086, 0, true), gpu("dGPU", 0x10de, 8 << 30, false)],
+            pcie: vec![PcieLink { gpu: "dGPU".into(), current_width: 16, max_width: 16, current_gen: 1, max_gen: 4 }],
+            strings: vec![(Hive::CurrentUser, DX_PREFS_KEY.into(), exe.into(), "GpuPreference=1;".into())],
+            ..Default::default()
+        };
+        let known = vec![KnownGame { name: "Foo".into(), exe: exe.into(), install_dir: r"E:\Games\Foo".into() }];
+        let results = run_all(&p, &known, &[]);
+        assert!(results.iter().any(|r| r.id == "rebar" && r.status == Status::Ok));
+        assert!(results.iter().any(|r| r.id.starts_with("driver_age:")));
+        assert!(results.iter().any(|r| r.id.starts_with("pcie:")));
+        let pref = results.iter().find(|r| r.id.starts_with("gpu_pref:")).expect("gpu_pref result");
+        assert_eq!(pref.status, Status::Warn);
     }
 
     #[test]
