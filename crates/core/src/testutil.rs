@@ -60,7 +60,7 @@ impl SystemActions for FakeActions {
     }
 }
 
-use crate::model::{DisplayInfo, Hive, PowerScheme, Ymd};
+use crate::model::{DisplayInfo, Hive, MemoryModule, PowerScheme, Ymd};
 use crate::traits::{ProbeError, SystemProbe};
 
 /// Canned probe data. Method names listed in `fail` return a `ProbeError`.
@@ -71,6 +71,7 @@ pub struct FakeProbe {
     pub schemes: Vec<PowerScheme>,
     pub dwords: Vec<(Hive, String, String, u32)>,
     pub strings: Vec<(Hive, String, String, String)>,
+    pub memory: Vec<MemoryModule>,
     pub today: Option<Ymd>,
     pub fail: Vec<&'static str>,
 }
@@ -104,6 +105,11 @@ impl SystemProbe for FakeProbe {
     fn reg_string(&self, hive: Hive, key: &str, value: &str) -> Result<Option<String>, ProbeError> {
         self.gate("reg_string")?;
         Ok(self.strings.iter().find(|d| d.0 == hive && d.1 == key && d.2 == value).map(|d| d.3.clone()))
+    }
+
+    fn memory_modules(&self) -> Result<Vec<MemoryModule>, ProbeError> {
+        self.gate("memory_modules")?;
+        Ok(self.memory.clone())
     }
 
     fn today(&self) -> Ymd {

@@ -2,6 +2,7 @@
 
 pub mod display;
 pub mod power;
+pub mod ram;
 pub mod registry;
 
 use std::path::PathBuf;
@@ -103,6 +104,7 @@ fn one(id: &str, title: &str, r: Result<CheckResult, ProbeError>) -> CheckResult
 pub fn run_all(p: &dyn SystemProbe, _known: &[KnownGame], _user_paths: &[PathBuf]) -> Vec<CheckResult> {
     let mut out = Vec::new();
     out.extend(many("refresh_rate", "Refresh rate", p.displays().map(|d| display::check(&d))));
+    out.extend(many("ram_speed", "RAM speed", p.memory_modules().map(|m| ram::check(&m))));
     out.push(one(
         "power_plan",
         "Power plan",
@@ -135,6 +137,7 @@ mod tests {
         // The other checks still ran.
         assert!(results.iter().any(|r| r.id == "power_plan"));
         assert!(results.iter().any(|r| r.id == "game_mode"));
+        assert!(results.iter().any(|r| r.id == "ram_speed"));
     }
 
     #[test]
