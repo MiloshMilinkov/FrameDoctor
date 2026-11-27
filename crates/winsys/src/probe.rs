@@ -7,7 +7,7 @@ use framedoctor_core::model::{DisplayInfo, GpuAdapter, Hive, MediaType, MemoryMo
 use framedoctor_core::traits::{ProbeError, SystemProbe};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
-use crate::{display, power, registry};
+use crate::{display, gpu, libraries, power, registry, storage, wmi};
 
 /// Real system queries. `user_paths` are the user's own game folders/exes (from settings).
 #[derive(Default)]
@@ -23,10 +23,6 @@ impl WinProbe {
     pub fn with_user_paths(user_paths: Vec<PathBuf>) -> Self {
         WinProbe { user_paths }
     }
-}
-
-fn not_yet(what: &str) -> ProbeError {
-    ProbeError(format!("{what} is not implemented yet"))
 }
 
 impl SystemProbe for WinProbe {
@@ -47,15 +43,15 @@ impl SystemProbe for WinProbe {
     }
 
     fn memory_modules(&self) -> Result<Vec<MemoryModule>, ProbeError> {
-        Err(not_yet("memory_modules"))
+        wmi::memory_modules()
     }
 
     fn gpus(&self) -> Result<Vec<GpuAdapter>, ProbeError> {
-        Err(not_yet("gpus"))
+        gpu::adapters()
     }
 
     fn pcie_links(&self) -> Result<Vec<PcieLink>, ProbeError> {
-        Err(not_yet("pcie_links"))
+        gpu::pcie_links()
     }
 
     fn reg_string_values(&self, hive: Hive, key: &str) -> Result<Vec<(String, String)>, ProbeError> {
@@ -63,11 +59,11 @@ impl SystemProbe for WinProbe {
     }
 
     fn libraries(&self) -> Result<Vec<Library>, ProbeError> {
-        Err(not_yet("libraries"))
+        Ok(libraries::discover(&self.user_paths))
     }
 
-    fn drive_media(&self, _letter: char) -> Result<MediaType, ProbeError> {
-        Err(not_yet("drive_media"))
+    fn drive_media(&self, letter: char) -> Result<MediaType, ProbeError> {
+        storage::drive_media(letter)
     }
 
     fn today(&self) -> Ymd {

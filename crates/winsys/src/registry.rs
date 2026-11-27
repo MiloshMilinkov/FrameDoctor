@@ -5,7 +5,7 @@ use framedoctor_core::traits::{ActionError, ProbeError};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
-    REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW,
+    REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegEnumKeyExW,
     RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
 };
 use windows::core::PCWSTR;
@@ -111,6 +111,33 @@ pub fn string_values(hive: Hive, key: &str) -> Result<Vec<(String, String)>, Pro
                 out.push((n, d));
             }
             ERROR_SUCCESS | ERROR_MORE_DATA => {}
+            ERROR_NO_MORE_ITEMS => break,
+            e => return Err(perr(&format!("listing {key}"), e)),
+        }
+    }
+    Ok(out)
+}
+
+/// Names of the subkeys directly under `key`. A missing key gives an empty list.
+pub fn subkeys(hive: Hive, key: &str) -> Result<Vec<String>, ProbeError> {
+    let k = to_wide(key);
+    let mut h = HKEY::default();
+    // SAFETY: out-pointer to a key handle.
+    let rc = unsafe { RegOpenKeyExW(root(hive), PCWSTR(k.as_ptr()), None, KEY_READ, &mut h) };
+    match rc {
+        ERROR_SUCCESS => {}
+        ERROR_FILE_NOT_FOUND => return Ok(Vec::new()),
+        e => return Err(perr(&format!("opening {key}"), e)),
+    }
+    let key_handle = Key(h);
+    let mut out = Vec::new();
+    let mut name = vec![0u16; 256];
+    for i in 0.. {
+        let mut len = name.len() as u32;
+        // SAFETY: name buffer sized as passed.
+        let rc = unsafe { RegEnumKeyExW(key_handle.0, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
+        match rc {
+            ERROR_SUCCESS => out.push(String::from_utf16_lossy(&name[..len as usize])),
             ERROR_NO_MORE_ITEMS => break,
             e => return Err(perr(&format!("listing {key}"), e)),
         }

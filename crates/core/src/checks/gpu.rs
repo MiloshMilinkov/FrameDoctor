@@ -129,7 +129,11 @@ pub fn driver_age(adapters: &[GpuAdapter], today: Ymd) -> Vec<CheckResult> {
                 return CheckResult::new(id, title, Status::Info, "Windows didn't report this driver's date.").why(why).evidence(format!("Version {version}"));
             };
             let age = today.days() - date.days();
-            let months = age / 30;
+            let months = match age / 30 {
+                0 => "less than a month".to_string(),
+                1 => "about 1 month".to_string(),
+                n => format!("about {n} months"),
+            };
             let evidence = format!("Version {version}, dated {}-{:02}-{:02}", date.y, date.m, date.d);
             let steps = "Get the latest driver from nvidia.com, amd.com or intel.com (or your laptop maker's site).";
             let status = match age {
@@ -137,7 +141,7 @@ pub fn driver_age(adapters: &[GpuAdapter], today: Ymd) -> Vec<CheckResult> {
                 184..=365 => Status::Info,
                 _ => Status::Warn,
             };
-            let summary = if status == Status::Ok { format!("The driver is about {months} months old.") } else { format!("The driver is about {months} months old; a newer one may help recent games.") };
+            let summary = if status == Status::Ok { format!("The driver is {months} old.") } else { format!("The driver is {months} old; a newer one may help recent games.") };
             let r = CheckResult::new(id, title, status, summary).why(why).evidence(evidence);
             if status == Status::Ok { r } else { r.steps(steps) }
         })
@@ -271,6 +275,8 @@ mod tests {
             g
         };
         assert_eq!(driver_age(&[dated(100)], today)[0].status, Status::Ok);
+        assert!(driver_age(&[dated(40)], today)[0].summary.contains("about 1 month old"), "{}", driver_age(&[dated(40)], today)[0].summary);
+        assert!(driver_age(&[dated(10)], today)[0].summary.contains("less than a month old"));
         assert_eq!(driver_age(&[dated(200)], today)[0].status, Status::Info);
         assert_eq!(driver_age(&[dated(400)], today)[0].status, Status::Warn);
         assert_eq!(driver_age(&[gpu("x", 0x10de, 8192, Some(false))], today)[0].status, Status::Info);
