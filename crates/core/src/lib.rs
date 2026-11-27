@@ -5,3 +5,9 @@
  * without written permission is prohibited. See the LICENSE file.
  */
 //! FrameDoctor core: every rule, model and parser, with no Windows dependencies.
+
+pub mod model;
+pub mod path;
+pub mod setting;
+pub mod store;
+pub mod traits;
