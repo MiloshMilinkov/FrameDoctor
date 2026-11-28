@@ -24,5 +24,7 @@ jobs:
       - run: npm ci
       # The Tauri crate embeds dist/ at compile time, so build the frontend first.
       - run: npm run build
+      # Tauri checks that the PresentMon sidecar exists at build time (fetched, SHA-256 verified).
+      - run: node scripts/fetch-presentmon.mjs
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

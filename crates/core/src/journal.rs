@@ -70,7 +70,7 @@ pub fn title_of(after: &Setting) -> String {
     match after {
         Setting::PowerScheme { .. } => "Raise the power plan for the game".into(),
         Setting::AppRunning { exe, running: false, .. } => {
-            format!("Close {} during the game", exe.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default())
+            format!("Close {} during the game", crate::path::file_name(exe).unwrap_or_default())
         }
         Setting::AppRunning { exe, .. } => format!("Start {}", exe.to_string_lossy()),
         other => format!("{other:?}"),

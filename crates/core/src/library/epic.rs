@@ -23,7 +23,7 @@ pub fn parse_item(json: &str) -> Option<Game> {
         .get("DisplayName")
         .and_then(|n| n.as_str())
         .map(str::to_string)
-        .unwrap_or_else(|| install_dir.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
+        .unwrap_or_else(|| crate::path::file_name(&install_dir).unwrap_or_default());
     Some(Game { name, install_dir, exe, launcher: Launcher::Epic })
 }
 

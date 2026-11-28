@@ -134,7 +134,7 @@ pub fn load(dir: &Path, id: &str) -> io::Result<SessionRecord> {
 /// version). Stored frames become the game's rendered frames; the game is the sampled process
 /// with the recording's exe name.
 pub fn reanalyze(mut r: SessionRecord) -> SessionRecord {
-    let exe_name = r.meta.exe.file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let exe_name = crate::path::file_name(&r.meta.exe).map(|f| f.to_lowercase()).unwrap_or_default();
     let game_pid = r
         .samples
         .iter()

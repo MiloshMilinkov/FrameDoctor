@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::{Launcher, Library};
 use crate::model::KnownGame;
-use crate::path::{clean, is_under, norm};
+use crate::path::{clean, file_name, file_stem, has_extension, is_under, norm, parent};
 
 /// A running (or seen) game: identity is its install folder, not its exe.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,11 +29,11 @@ pub fn is_helper_exe(file_name: &str) -> bool {
 }
 
 fn is_exe_path(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    has_extension(p, "exe")
 }
 
 fn folder_name(p: &Path) -> String {
-    p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string())
+    file_name(p).unwrap_or_else(|| p.to_string_lossy().to_string())
 }
 
 /// For an exe under `root`, the game folder: `root` + the first path component below it,
@@ -49,7 +49,7 @@ fn game_dir_under(exe: &Path, root: &Path) -> Option<PathBuf> {
     if parts.len() <= depth + 1 {
         Some(root.to_path_buf())
     } else {
-        Some(root.join(parts[depth]))
+        Some(PathBuf::from(format!(r"{}\{}", root.to_string_lossy().trim_end_matches(['\\', '/']), parts[depth])))
     }
 }
 
@@ -57,7 +57,7 @@ fn game_dir_under(exe: &Path, root: &Path) -> Option<PathBuf> {
 /// or a user path (a folder, or an exact exe). Helper exes are never games.
 pub fn game_for_exe(exe: &Path, libs: &[Library], user_paths: &[PathBuf]) -> Option<GameRef> {
     let exe = &clean(exe);
-    let file = exe.file_name()?.to_string_lossy().to_string();
+    let file = file_name(exe)?;
     if is_helper_exe(&file) {
         return None;
     }
@@ -79,8 +79,8 @@ pub fn game_for_exe(exe: &Path, libs: &[Library], user_paths: &[PathBuf]) -> Opt
     for user in user_paths {
         if is_exe_path(user) {
             if norm(user) == norm(exe) {
-                let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-                let name = exe.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let dir = parent(exe).unwrap_or_default();
+                let name = file_stem(exe).unwrap_or_default();
                 return make(name, dir, Launcher::User);
             }
         } else if let Some(dir) = game_dir_under(exe, user) {
@@ -120,8 +120,8 @@ pub fn known_games(
         push_unique(&mut out, s.clone());
     }
     for u in user_paths.iter().filter(|u| is_exe_path(u)) {
-        let name = u.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let dir = u.parent().map(Path::to_path_buf).unwrap_or_default();
+        let name = file_stem(u).unwrap_or_default();
+        let dir = parent(u).unwrap_or_default();
         push_unique(&mut out, KnownGame { name, exe: u.clone(), install_dir: dir });
     }
     for (value_name, _) in pref_values {
