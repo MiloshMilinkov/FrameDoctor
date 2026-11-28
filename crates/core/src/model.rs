@@ -52,6 +52,11 @@ pub struct GpuAdapter {
     pub upload_heap: Option<bool>,
     pub driver_version: Option<String>,
     pub driver_date: Option<Ymd>,
+    /// Hardware-accelerated GPU scheduling, as the driver reports it (WDDM 2.7 caps).
+    #[serde(default)]
+    pub hags_supported: Option<bool>,
+    #[serde(default)]
+    pub hags_enabled: Option<bool>,
 }
 
 /// PCIe link of a GPU; speeds are PCIe generations (1 = 2.5 GT/s ... 5 = 32 GT/s).

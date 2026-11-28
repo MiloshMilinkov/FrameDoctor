@@ -120,13 +120,14 @@ pub fn run_all(p: &dyn SystemProbe, seen: &[KnownGame], user_paths: &[PathBuf]) 
         "Game Mode",
         p.reg_dword(Hive::CurrentUser, GAMEBAR_KEY, "AutoGameModeEnabled").map(registry::game_mode),
     ));
-    out.push(one("hags", "Hardware-accelerated GPU scheduling", p.reg_dword(Hive::LocalMachine, HAGS_KEY, "HwSchMode").map(registry::hags)));
     out.push(one("vrr", "Variable refresh rate (G-Sync / FreeSync)", p.reg_string(Hive::CurrentUser, DX_PREFS_KEY, DX_GLOBAL_VALUE).map(registry::vrr)));
     out.push(registry::dnd());
 
     let libs = p.libraries();
+    let hags_registry = p.reg_dword(Hive::LocalMachine, HAGS_KEY, "HwSchMode").ok().flatten();
     match p.gpus() {
         Ok(gpus) => {
+            out.push(gpu::hags(&gpus, hags_registry));
             if gpu::is_hybrid(&gpus) {
                 let prefs = p.reg_string_values(Hive::CurrentUser, DX_PREFS_KEY).unwrap_or_default();
                 let known = detect::known_games(libs.as_deref().unwrap_or(&[]), seen, user_paths, &prefs);
@@ -143,7 +144,10 @@ pub fn run_all(p: &dyn SystemProbe, seen: &[KnownGame], user_paths: &[PathBuf]) 
             out.push(gpu::rebar(&gpus));
             out.extend(gpu::driver_age(&gpus, p.today()));
         }
-        Err(e) => out.push(CheckResult::error("gpu", "Graphics card", &e)),
+        Err(e) => {
+            out.push(registry::hags(hags_registry));
+            out.push(CheckResult::error("gpu", "Graphics card", &e));
+        }
     }
     out.extend(many("pcie", "PCIe link", p.pcie_links().map(|l| gpu::pcie(&l))));
     out.extend(many("hdd", "Game storage", libs.map(|libs| storage::check(&libs, &|c| p.drive_media(c)))));
@@ -181,6 +185,8 @@ mod tests {
             upload_heap: Some(true),
             driver_version: None,
             driver_date: None,
+            hags_supported: None,
+            hags_enabled: None,
         };
         let exe = r"E:\Games\Foo\foo.exe";
         let p = FakeProbe {
@@ -211,6 +217,8 @@ mod tests {
             upload_heap: None,
             driver_version: None,
             driver_date: None,
+            hags_supported: None,
+            hags_enabled: None,
         };
         let steam_exe = r"E:\SteamLibrary\steamapps\common\Wildlands\GRW.exe";
         let p = FakeProbe {

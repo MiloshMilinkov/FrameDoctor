@@ -125,6 +125,23 @@ pub fn pcie_under_load(links: &[PcieLink]) -> Vec<CheckResult> {
         .collect()
 }
 
+/// Check 11: hardware-accelerated GPU scheduling, from the driver of the main GPU. Windows
+/// often leaves the `HwSchMode` registry value unset when the default is on, so the registry
+/// value is only a fallback.
+pub fn hags(adapters: &[GpuAdapter], registry: Option<u32>) -> CheckResult {
+    let (id, title) = ("hags", "Hardware-accelerated GPU scheduling");
+    let why = "Needed for DLSS Frame Generation and FSR frame generation. Otherwise its effect on frame rate is small and varies by game and driver, so FrameDoctor doesn't change it.";
+    let steps = "If you use frame generation: Settings → System → Display → Graphics → Advanced graphics settings → turn on Hardware-accelerated GPU scheduling, then restart Windows.";
+    let main = hardware(adapters).find(|a| !is_integrated(a) && a.hags_supported.is_some()).or_else(|| hardware(adapters).find(|a| a.hags_supported.is_some()));
+    let Some(gpu) = main else { return crate::checks::registry::hags(registry) };
+    let evidence = format!("Reported by the {} driver", gpu.name);
+    match (gpu.hags_supported, gpu.hags_enabled) {
+        (Some(true), Some(true)) => CheckResult::new(id, title, Status::Ok, "Hardware-accelerated GPU scheduling is on.").why(why).evidence(evidence),
+        (Some(true), _) => CheckResult::new(id, title, Status::Info, "Hardware-accelerated GPU scheduling is off.").why(why).evidence(evidence).steps(steps),
+        _ => CheckResult::new(id, title, Status::Info, format!("The {} driver doesn't support hardware-accelerated GPU scheduling.", gpu.name)).why(why).evidence(evidence),
+    }
+}
+
 /// Check 6: Resizable BAR on the first discrete GPU.
 pub fn rebar(adapters: &[GpuAdapter]) -> CheckResult {
     let (id, title) = ("rebar", "Resizable BAR");
@@ -191,6 +208,8 @@ mod tests {
             upload_heap: None,
             driver_version: None,
             driver_date: None,
+            hags_supported: None,
+            hags_enabled: None,
         }
     }
 
@@ -279,6 +298,43 @@ mod tests {
         assert!(below.summary.contains("gen 4") && below.summary.contains("gen 5"), "{}", below.summary);
         assert_eq!(pcie_under_load(&[link(5, 5, 16)])[0].status, Status::Ok);
         assert!(pcie_under_load(&[link(1, 3, 4)]).is_empty());
+    }
+
+    fn with_hags(supported: Option<bool>, enabled: Option<bool>) -> Vec<GpuAdapter> {
+        let mut d = gpu("RTX", 0x10de, 12288, Some(false));
+        d.hags_supported = supported;
+        d.hags_enabled = enabled;
+        vec![gpu("iGPU", 0x8086, 128, Some(true)), d]
+    }
+
+    #[test]
+    fn hags_on_per_driver_is_fine_even_without_registry_value() {
+        let r = hags(&with_hags(Some(true), Some(true)), None);
+        assert_eq!(r.status, Status::Ok);
+        assert!(r.summary.contains("on"), "{}", r.summary);
+        assert!(r.evidence.iter().any(|e| e.contains("driver")), "{:?}", r.evidence);
+    }
+
+    #[test]
+    fn hags_off_but_supported_is_info_with_steps() {
+        let r = hags(&with_hags(Some(true), Some(false)), Some(1));
+        assert_eq!(r.status, Status::Info);
+        assert!(r.summary.contains("off"));
+        assert!(r.actions.iter().any(|a| matches!(a, Action::Steps { .. })));
+    }
+
+    #[test]
+    fn hags_unsupported_has_no_steps() {
+        let r = hags(&with_hags(Some(false), Some(false)), None);
+        assert_eq!(r.status, Status::Info);
+        assert!(r.summary.contains("doesn't support"), "{}", r.summary);
+        assert!(r.actions.is_empty());
+    }
+
+    #[test]
+    fn hags_unknown_falls_back_to_registry() {
+        assert_eq!(hags(&with_hags(None, None), Some(2)).summary, crate::checks::registry::hags(Some(2)).summary);
+        assert_eq!(hags(&[], None).status, Status::Info);
     }
 
     #[test]

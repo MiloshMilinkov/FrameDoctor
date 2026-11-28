@@ -13,7 +13,11 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiGetClassDevsW, SetupDiGetDevicePropertyW,
 };
 use windows::Win32::Devices::Properties::{DEVPKEY_Device_DeviceDesc, DEVPROPTYPE};
-use windows::Win32::Foundation::DEVPROPKEY;
+use windows::Wdk::Graphics::Direct3D::{
+    D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO, D3DKMT_WDDM_2_7_CAPS, D3DKMTCloseAdapter,
+    D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, KMTQAITYPE_WDDM_2_7_CAPS,
+};
+use windows::Win32::Foundation::{DEVPROPKEY, LUID};
 use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_FEATURE_ARCHITECTURE1, D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_ARCHITECTURE1,
@@ -80,6 +84,30 @@ fn d3d12_facts(adapter: &IDXGIAdapter1) -> (Option<bool>, Option<bool>) {
     (uma, upload)
 }
 
+/// (supported, enabled) for hardware-accelerated GPU scheduling, from the driver's WDDM 2.7
+/// capabilities. `None` when the driver doesn't report them (older than WDDM 2.7).
+fn hags_caps(luid: LUID) -> Option<(bool, bool)> {
+    let mut open = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: luid, hAdapter: 0 };
+    // SAFETY: documented D3DKMT calls from gdi32; the adapter handle is closed below.
+    unsafe {
+        if D3DKMTOpenAdapterFromLuid(&mut open).is_err() {
+            return None;
+        }
+        let mut caps = D3DKMT_WDDM_2_7_CAPS::default();
+        let mut query = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: open.hAdapter,
+            Type: KMTQAITYPE_WDDM_2_7_CAPS,
+            pPrivateDriverData: &mut caps as *mut _ as *mut std::ffi::c_void,
+            PrivateDriverDataSize: size_of::<D3DKMT_WDDM_2_7_CAPS>() as u32,
+        };
+        let ok = D3DKMTQueryAdapterInfo(&mut query).is_ok();
+        let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: open.hAdapter });
+        // Bit 0: HwSchSupported, bit 1: HwSchEnabled.
+        let bits = caps.Anonymous.Anonymous._bitfield;
+        ok.then_some((bits & 1 != 0, bits & 2 != 0))
+    }
+}
+
 /// Runs `adapters()` in a child process (`<exe> --probe-gpus`) so graphics DLLs, and anything
 /// that hooks them, never load into the long-running tray process.
 pub fn adapters_out_of_process() -> Result<Vec<GpuAdapter>, ProbeError> {
@@ -124,6 +152,7 @@ pub fn adapters() -> Result<Vec<GpuAdapter>, ProbeError> {
             continue;
         }
         let (uma, upload_heap) = d3d12_facts(&adapter);
+        let (hags_supported, hags_enabled) = hags_caps(desc.AdapterLuid).unzip();
         let driver = drivers.iter().find(|d| d.name.trim().eq_ignore_ascii_case(name.trim()));
         out.push(GpuAdapter {
             name,
@@ -134,6 +163,8 @@ pub fn adapters() -> Result<Vec<GpuAdapter>, ProbeError> {
             upload_heap,
             driver_version: driver.and_then(|d| d.version.clone()),
             driver_date: driver.and_then(|d| d.date),
+            hags_supported,
+            hags_enabled,
         });
     }
     Ok(out)
