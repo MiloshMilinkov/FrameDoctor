@@ -219,6 +219,7 @@ impl Recorder {
                 started_unix: self.started_unix,
                 duration_s: analysis.summary.duration_s,
                 game_luid: sampled.luid,
+                pid: self.pid,
                 pcie: sampled.pcie,
                 elevated: self.elevated,
             },

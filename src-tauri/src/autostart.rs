@@ -24,13 +24,17 @@ pub fn set(app: &AppHandle, on: bool) -> Result<(), String> {
     state.log.lock().unwrap().apply(&WinActions::new(), Source::App, title, after, unix_now()).map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// On start: when Start with Windows is on but the Run value is missing or points at another
-/// copy (moved, reinstalled), repoint it here. Logged like any change.
+/// On start: when Start with Windows is on but the Run value is missing or points at a copy
+/// that no longer exists (moved, cleaned up), repoint it here. Logged like any change.
+/// Development builds never touch it.
 pub fn repair(app: &AppHandle) {
+    if cfg!(debug_assertions) {
+        return;
+    }
     let state = app.state::<AppState>();
     let wanted = state.settings.lock().map(|s| s.autostart).unwrap_or(false);
     let Ok(exe) = std::env::current_exe() else { return };
-    if let Some(fix) = autostart::reconcile(wanted, registered().as_deref(), &exe) {
+    if let Some(fix) = autostart::reconcile(wanted, registered().as_deref(), &exe, &|p| p.exists()) {
         let result = state.log.lock().unwrap().apply(&WinActions::new(), Source::App, "Update where Windows starts FrameDoctor from", fix, unix_now());
         if let Err(e) = result {
             state.notice(format!("Start with Windows couldn't be updated: {e}"));

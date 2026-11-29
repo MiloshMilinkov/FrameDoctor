@@ -19,6 +19,9 @@ pub struct SessionMeta {
     pub duration_s: f32,
     /// Adapter the game used most for 3D.
     pub game_luid: Option<u64>,
+    /// The recorded game's process id (0 in recordings made before it was stored).
+    #[serde(default)]
+    pub pid: u32,
     /// PCIe links read during the recording (under load).
     pub pcie: Vec<PcieLink>,
     /// Recorded with an admin prompt rather than group membership.
@@ -134,19 +137,26 @@ pub fn load(dir: &Path, id: &str) -> io::Result<SessionRecord> {
 /// version). Stored frames become the game's rendered frames; the game is the sampled process
 /// with the recording's exe name.
 pub fn reanalyze(mut r: SessionRecord) -> SessionRecord {
+    r.analysis = analyze(&r.frames, &r.samples, game_pid(&r));
+    r.frames = rendered_frames(&r.frames).0;
+    r.meta.duration_s = r.analysis.summary.duration_s;
+    r
+}
+
+/// The game's process id: the recorded one, or for older recordings the busiest sampled
+/// process with the game's exe name.
+pub fn game_pid(r: &SessionRecord) -> u32 {
+    if r.meta.pid != 0 {
+        return r.meta.pid;
+    }
     let exe_name = crate::path::file_name(&r.meta.exe).map(|f| f.to_lowercase()).unwrap_or_default();
-    let game_pid = r
-        .samples
+    r.samples
         .iter()
         .flat_map(|s| s.procs.iter())
         .filter(|p| p.name.to_lowercase() == exe_name || exe_name.is_empty())
         .max_by(|a, b| a.cpu_pct.total_cmp(&b.cpu_pct))
         .map(|p| p.pid)
-        .unwrap_or(0);
-    r.analysis = analyze(&r.frames, &r.samples, game_pid);
-    r.frames = rendered_frames(&r.frames).0;
-    r.meta.duration_s = r.analysis.summary.duration_s;
-    r
+        .unwrap_or(0)
 }
 
 /// Deletes all but the `keep` newest sessions, and any session file without a summary.
@@ -176,6 +186,7 @@ mod tests {
                 started_unix,
                 duration_s: 30.0,
                 game_luid: Some(7),
+                pid: 0,
                 pcie: vec![],
                 elevated: true,
             },
@@ -252,6 +263,18 @@ mod tests {
         assert!(again.frames.len() <= 1001);
         assert!(again.frames.iter().all(|f| f.frame_ms > 10.0));
         assert!((again.meta.duration_s - again.analysis.summary.duration_s).abs() < 0.01);
+    }
+
+    #[test]
+    fn reanalyze_prefers_the_recorded_game_pid() {
+        use crate::analysis::{ProcSample, Sample};
+        let mut r = record(1, "g");
+        r.meta.pid = 77;
+        let p = |pid, name: &str, cpu| ProcSample { pid, name: name.into(), cpu_pct: cpu, io_bps: 0.0, gpu_pct: 0.0 };
+        r.samples = vec![Sample { t_ms: 0.0, procs: vec![p(77, "launcher.exe", 5.0), p(9, "x.exe", 90.0)], hard_faults_ps: 0.0, avail_mb: 8000.0 }];
+        assert_eq!(game_pid(&r), 77);
+        r.meta.pid = 0;
+        assert_eq!(game_pid(&r), 9, "old recordings fall back to the exe name");
     }
 
     #[test]

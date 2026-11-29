@@ -29,11 +29,28 @@ pub fn approved(bytes: Option<&[u8]>) -> bool {
     bytes.and_then(|b| b.first()).is_none_or(|first| first % 2 == 0)
 }
 
-/// The change needed so sign-in starts this exe, if Start with Windows is on and the Run value
-/// is missing or points somewhere else. Never touches anything when it is off.
-pub fn reconcile(wanted: bool, registered: Option<&str>, exe: &Path) -> Option<Setting> {
-    let current = command(exe);
-    (wanted && !registered.is_some_and(|r| r.eq_ignore_ascii_case(&current))).then(|| run_setting(Some(exe)))
+/// The exe a Run command starts (quoted or not).
+pub fn exe_of(command: &str) -> Option<std::path::PathBuf> {
+    let c = command.trim();
+    let path = match c.strip_prefix('"') {
+        Some(rest) => rest.split('"').next()?,
+        None => c.split(" --").next()?,
+    };
+    (!path.trim().is_empty()).then(|| std::path::PathBuf::from(path.trim()))
+}
+
+/// The change needed so sign-in starts this exe: only when Start with Windows is on and the
+/// Run value is missing or points at a copy that no longer exists. Another existing copy
+/// (installed vs portable) keeps it, so two copies never fight over it.
+pub fn reconcile(wanted: bool, registered: Option<&str>, exe: &Path, exists: &dyn Fn(&Path) -> bool) -> Option<Setting> {
+    if !wanted {
+        return None;
+    }
+    let dead = match registered {
+        None => true,
+        Some(r) => !r.eq_ignore_ascii_case(&command(exe)) && !exe_of(r).is_some_and(|p| exists(&p)),
+    };
+    dead.then(|| run_setting(Some(exe)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,14 +108,24 @@ mod tests {
     }
 
     #[test]
-    fn reconcile_repairs_a_stale_or_missing_path_only_when_wanted() {
+    fn reconcile_repairs_only_a_missing_or_dead_entry() {
         let exe = Path::new(EXE);
         let current = command(exe);
-        assert_eq!(reconcile(true, Some(&current), exe), None);
-        assert_eq!(reconcile(true, Some("\"D:\\old\\FrameDoctor.exe\" --tray"), exe), Some(run_setting(Some(exe))));
-        assert_eq!(reconcile(true, None, exe), Some(run_setting(Some(exe))));
-        assert_eq!(reconcile(false, Some("\"D:\\old\\FrameDoctor.exe\" --tray"), exe), None, "never changes anything the user didn't turn on");
-        assert_eq!(reconcile(true, Some(&current.to_uppercase()), exe), None, "paths compare case-insensitively");
+        let gone = |_: &Path| false;
+        let there = |_: &Path| true;
+        let other = r#""D:\Portable\FrameDoctor.exe" --tray"#;
+        assert_eq!(reconcile(true, Some(&current), exe, &there), None);
+        assert_eq!(reconcile(true, None, exe, &there), Some(run_setting(Some(exe))));
+        assert_eq!(reconcile(true, Some(other), exe, &gone), Some(run_setting(Some(exe))), "points at a deleted copy");
+        assert_eq!(reconcile(true, Some(other), exe, &there), None, "another existing copy keeps it");
+        assert_eq!(reconcile(false, Some(other), exe, &gone), None, "never changes anything the user didn't turn on");
+    }
+
+    #[test]
+    fn exe_of_reads_the_quoted_path() {
+        assert_eq!(exe_of(r#""C:\A B\FrameDoctor.exe" --tray"#), Some(std::path::PathBuf::from(r"C:\A B\FrameDoctor.exe")));
+        assert_eq!(exe_of(r"C:\x\FrameDoctor.exe --tray"), Some(std::path::PathBuf::from(r"C:\x\FrameDoctor.exe")));
+        assert_eq!(exe_of(""), None);
     }
 
     #[test]

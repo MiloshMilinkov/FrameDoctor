@@ -185,18 +185,25 @@ pub struct SessionStatus {
 #[tauri::command]
 pub fn session_status(state: State<'_, AppState>) -> Option<SessionStatus> {
     let recording = state.recording.lock().unwrap().is_some();
-    let foreground = foreground_pid();
-    state.session.lock().unwrap().as_ref().map(|s| SessionStatus {
-        game: s.game.name.clone(),
-        pid: s.pid,
-        started_unix: s.started_unix,
-        changes: s.journal.entries.iter().map(|e| e.title.clone()).collect(),
-        notes: s.notes.clone(),
-        recording,
-        in_focus: foreground.is_some_and(|fg| {
-            fg == s.pid || process::exe_path(fg).is_some_and(|exe| framedoctor_core::library::detect::same_game(&s.game, &exe))
-        }),
-    })
+    // Copy what's needed, then query processes without holding the session lock.
+    let (mut status, game) = {
+        let session = state.session.lock().unwrap();
+        let s = session.as_ref()?;
+        let status = SessionStatus {
+            game: s.game.name.clone(),
+            pid: s.pid,
+            started_unix: s.started_unix,
+            changes: s.journal.entries.iter().map(|e| e.title.clone()).collect(),
+            notes: s.notes.clone(),
+            recording,
+            in_focus: false,
+        };
+        (status, s.game.clone())
+    };
+    status.in_focus = foreground_pid().is_some_and(|fg| {
+        fg == status.pid || process::exe_path(fg).is_some_and(|exe| framedoctor_core::library::detect::same_game(&game, &exe))
+    });
+    Some(status)
 }
 
 #[tauri::command]
