@@ -8,6 +8,7 @@
 
 pub mod analysis;
 pub mod apps;
+pub mod autostart;
 pub mod changelog;
 pub mod checks;
 pub mod clock;

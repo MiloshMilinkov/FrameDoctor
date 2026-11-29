@@ -3,6 +3,7 @@
 
 import type {
   AppChoice,
+  AutostartStatus,
   Change,
   CheckResult,
   Game,
@@ -55,6 +56,7 @@ export const api = {
   listSessions: () => call<SessionSummary[]>("list_sessions"),
   loadSession: (id: string) => call<{ record: SessionRecord; checks: CheckResult[] }>("load_session", { id }),
   takeNotices: () => call<string[]>("take_notices"),
+  autostartStatus: () => call<AutostartStatus>("autostart_status"),
 };
 
 /** Error text from a rejected command. */

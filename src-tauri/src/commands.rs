@@ -7,7 +7,6 @@ use framedoctor_core::apps::{CloseMethod, close_method, is_own_tool, launcher_of
 use framedoctor_core::changelog::{Change, Source, UndoOutcome};
 use framedoctor_core::checks::{Action, CheckResult, gpu, run_all};
 use framedoctor_core::library::{Game, Launcher};
-use framedoctor_core::model::Hive;
 use framedoctor_core::record::{self, SessionRecord, SessionSummary};
 use framedoctor_core::session::Settings;
 use framedoctor_core::setting::Setting;
@@ -23,8 +22,6 @@ use crate::session_manager;
 use framedoctor_core::clock::unix_now;
 
 use crate::state::{AppState, long_paths};
-
-const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// Runs blocking system work (WMI, UAC, waits) off the async runtime.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -100,17 +97,13 @@ pub async fn save_settings(app: AppHandle, mut settings: Settings) -> Result<(),
         // Games seen running are recorded by the app itself; the page's copy may be stale.
         settings.known_games = old.known_games.clone();
         state.save_settings(&settings)?;
-        if old.autostart != settings.autostart {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let data = settings.autostart.then(|| format!("\"{}\" --tray", exe.display()));
-            let title = if settings.autostart { "Start FrameDoctor with Windows" } else { "Don't start FrameDoctor with Windows" };
-            let after = Setting::RegString { hive: Hive::CurrentUser, key: RUN_KEY.into(), value: "FrameDoctor".into(), data };
-            if let Err(e) = state.log.lock().unwrap().apply(&WinActions::new(), Source::App, title, after, unix_now()) {
-                settings.autostart = old.autostart;
-                let _ = state.save_settings(&settings);
-                *state.settings.lock().unwrap() = settings;
-                return Err(e.to_string());
-            }
+        if old.autostart != settings.autostart
+            && let Err(e) = crate::autostart::set(&app, settings.autostart)
+        {
+            settings.autostart = old.autostart;
+            let _ = state.save_settings(&settings);
+            *state.settings.lock().unwrap() = settings;
+            return Err(e);
         }
         let paths_changed = old.user_paths != settings.user_paths;
         let mode_changed = old.session_mode != settings.session_mode;
@@ -297,6 +290,11 @@ pub async fn load_session(id: String) -> Result<SessionView, String> {
         Ok(SessionView { record, checks })
     })
     .await?
+}
+
+#[tauri::command]
+pub async fn autostart_status(app: AppHandle) -> Result<framedoctor_core::autostart::AutostartStatus, String> {
+    blocking(move || crate::autostart::status(&app)).await
 }
 
 #[tauri::command]

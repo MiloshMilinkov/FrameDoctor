@@ -5,7 +5,7 @@ use framedoctor_core::traits::{ActionError, ProbeError};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
-    REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegEnumKeyExW,
+    REG_VALUE_TYPE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegEnumKeyExW,
     RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
 };
 use windows::core::PCWSTR;
@@ -67,6 +67,25 @@ pub fn get_string(hive: Hive, key: &str, value: &str) -> Result<Option<String>, 
     };
     match rc {
         ERROR_SUCCESS => Ok(Some(from_wide(&buf))),
+        ERROR_FILE_NOT_FOUND => Ok(None),
+        e => Err(perr(&format!("reading {key}\\{value}"), e)),
+    }
+}
+
+/// A REG_BINARY value; `None` when the value does not exist.
+pub fn get_binary(hive: Hive, key: &str, value: &str) -> Result<Option<Vec<u8>>, ProbeError> {
+    let (k, v) = (to_wide(key), to_wide(value));
+    let mut buf = vec![0u8; 256];
+    let mut size = buf.len() as u32;
+    // SAFETY: buffer of `size` bytes.
+    let rc = unsafe {
+        RegGetValueW(root(hive), PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_BINARY, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size))
+    };
+    match rc {
+        ERROR_SUCCESS => {
+            buf.truncate(size as usize);
+            Ok(Some(buf))
+        }
         ERROR_FILE_NOT_FOUND => Ok(None),
         e => Err(perr(&format!("reading {key}\\{value}"), e)),
     }
@@ -215,6 +234,17 @@ mod tests {
         set_string(Hive::CurrentUser, KEY, r"C:\Games\Miloš\a.exe", None).unwrap();
         assert_eq!(get_dword(Hive::CurrentUser, KEY, "n").unwrap(), None);
         assert!(string_values(Hive::CurrentUser, KEY).unwrap().is_empty());
+    }
+
+    #[test]
+    #[ignore = "writes HKCU\\Software\\FrameDoctorTest"]
+    fn reads_binary_values() {
+        let reg = |args: &[&str]| std::process::Command::new("reg").args(args).output().unwrap();
+        reg(&["add", r"HKCU\Software\FrameDoctorTest", "/v", "bin", "/t", "REG_BINARY", "/d", "030000000102", "/f"]);
+        let got = get_binary(Hive::CurrentUser, KEY, "bin").unwrap();
+        reg(&["delete", r"HKCU\Software\FrameDoctorTest", "/v", "bin", "/f"]);
+        assert_eq!(got, Some(vec![3, 0, 0, 0, 1, 2]));
+        assert_eq!(get_binary(Hive::CurrentUser, KEY, "bin").unwrap(), None);
     }
 
     #[test]

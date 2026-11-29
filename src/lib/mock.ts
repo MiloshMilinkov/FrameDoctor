@@ -51,6 +51,8 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
       };
     case "recording_status":
       return null;
+    case "autostart_status":
+      return { enabled: true, registered: true, current_path: true, blocked_by_windows: false };
     case "recording_permission":
       return { active: false, member: false };
     case "start_recording":

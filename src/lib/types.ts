@@ -100,6 +100,13 @@ export interface RecordingStatus {
   started_unix: number;
 }
 
+export interface AutostartStatus {
+  enabled: boolean;
+  registered: boolean;
+  current_path: boolean;
+  blocked_by_windows: boolean;
+}
+
 export interface RecordingPermission {
   active: boolean;
   member: boolean;

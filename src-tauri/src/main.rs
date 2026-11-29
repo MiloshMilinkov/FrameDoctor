@@ -6,6 +6,7 @@
  */
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod commands;
 mod session_manager;
 mod state;
@@ -48,9 +49,11 @@ fn main() {
             commands::list_sessions,
             commands::load_session,
             commands::take_notices,
+            commands::autostart_status,
         ])
         .setup(move |app| {
             tray::setup(app.handle())?;
+            autostart::repair(app.handle());
             session_manager::start(app.handle());
             if !start_in_tray {
                 tray::open_main_window(app.handle());

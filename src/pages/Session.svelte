@@ -1,9 +1,10 @@
 <script lang="ts">
   import { api, message } from "../lib/api";
   import { formatWhen, live, refreshLive } from "../lib/live.svelte";
-  import type { AppChoice, Game, Settings } from "../lib/types";
+  import type { AppChoice, AutostartStatus, Game, Settings } from "../lib/types";
 
   let settings = $state<Settings | null>(null);
+  let autostart = $state<AutostartStatus | null>(null);
   let games = $state<Game[]>([]);
   let apps = $state<AppChoice[]>([]);
   let pick = $state("");
@@ -15,7 +16,7 @@
 
   async function load() {
     try {
-      [settings, games, apps] = await Promise.all([api.getSettings(), api.listGames(), api.runningApps()]);
+      [settings, games, apps, autostart] = await Promise.all([api.getSettings(), api.listGames(), api.runningApps(), api.autostartStatus()]);
     } catch (e) {
       error = message(e);
     }
@@ -26,6 +27,7 @@
     error = "";
     try {
       await api.saveSettings($state.snapshot(settings));
+      autostart = await api.autostartStatus();
       saved = "Saved.";
       setTimeout(() => (saved = ""), 1500);
     } catch (e) {
@@ -212,6 +214,11 @@
       <span>
         <strong>Start FrameDoctor with Windows</strong>
         <span class="muted">Starts in the tray, so Session Mode is ready when you play.</span>
+        {#if autostart?.enabled && autostart.blocked_by_windows}
+          <span class="warn">Windows has FrameDoctor turned off in Startup apps, so it won't start. Turn it on in Settings, Apps, Startup.</span>
+        {:else if autostart?.enabled && autostart.registered}
+          <span class="ok-note">Set: FrameDoctor starts in the tray when you sign in.</span>
+        {/if}
       </span>
     </label>
     {#if saved}<p class="saved" aria-live="polite">{saved}</p>{/if}
@@ -394,6 +401,9 @@
   }
   .warn {
     color: var(--warn);
+  }
+  .ok-note {
+    color: var(--ok);
   }
   .error {
     color: var(--error);
