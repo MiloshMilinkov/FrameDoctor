@@ -54,4 +54,4 @@ Deploy: none yet (local installer only). Commit locally; push only when asked.
 - Elevated recordings run PresentMon under `FrameDoctor.exe --elevated presentmon <pid> <csv> <event>`; PresentMon's own `--terminate_on_proc_exit` is not reliable. `FRAMEDOCTOR_TRACE=1` prints recorder progress (`examples/record_session`).
 - PresentMon CSVs start with a UTF-8 BOM and end with a truncated row; its console output is UTF-16 when redirected to a file.
 - Windows process paths are long paths; user-entered 8.3 paths (`OPTIMU~1`) are canonicalised before matching.
-- Browser preview of the UI: `npm run dev` serves sample data from `src/lib/fixtures` when not inside Tauri.
+- Browser preview of the UI: `npm run dev` serves sample data from `src/lib/fixtures` when not inside Tauri. README screenshots (`docs/screenshots/`) are taken there at the window size, 960×680, 2× scale.
